@@ -61,7 +61,6 @@ const ItemsTable = ({ items, startIndex, pageQty, pageSubtotal, isLastPage }) =>
         <th className="ic-unit">UNIT</th>
         <th className="ic-mrp">LIST PRICE</th>
         <th className="ic-rate">PRICE</th>
-        <th className="ic-disc">DISC%</th>
         <th className="ic-amt">AMOUNT</th>
       </tr>
     </thead>
@@ -97,9 +96,6 @@ const ItemsTable = ({ items, startIndex, pageQty, pageSubtotal, isLastPage }) =>
             <td className="ic-rate">
               {parseFloat(item.selling_rate || 0).toFixed(2)}
             </td>
-            <td className="ic-disc">
-              {parseFloat(item.discount_percent || 0).toFixed(1)}
-            </td>
             <td className="ic-amt">
               {Math.abs(amt).toFixed(2)}
               {!!item.is_return ? ' CR' : ''}
@@ -113,7 +109,7 @@ const ItemsTable = ({ items, startIndex, pageQty, pageSubtotal, isLastPage }) =>
       <tr className="inv-items-foot">
         <td colSpan={3} className="inv-foot-label">TOTAL QTY.</td>
         <td className="ic-qty inv-foot-qty">{pageQty}</td>
-        <td colSpan={3} />
+        <td colSpan={2} />
         <td className="inv-foot-subtotal-label">SUB TOTAL.</td>
         <td className="ic-amt inv-foot-subtotal-val">
           {pageSubtotal.toFixed(2)}

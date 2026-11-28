@@ -50,6 +50,7 @@ const dbPath = resolveDatabasePath();
 const db = require(dbPath);
 
 let mainWindow;
+let bulkInvoiceExportInProgress = false;
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
 app.commandLine.appendSwitch("disable-http-cache");
 const gotLock = app.requestSingleInstanceLock();
@@ -558,6 +559,225 @@ ipcMain.handle("download-invoice", async (event) => {
         require("fs").unlinkSync(tempHtmlPath);
       } catch (e) {}
     }
+  }
+});
+
+ipcMain.handle("download-all-invoices", async () => {
+  if (bulkInvoiceExportInProgress) {
+    return { success: false, message: "Invoice export is already in progress." };
+  }
+
+  bulkInvoiceExportInProgress = true;
+  let rendererWindow = null;
+
+  try {
+    const invoices = db.getInvoices();
+    if (invoices.length === 0) {
+      return { success: false, message: "There are no invoices to export." };
+    }
+
+    const folderSelection = await dialog.showOpenDialog(mainWindow, {
+      title: "Choose a folder for invoice PDFs",
+      defaultPath: app.getPath("documents"),
+      properties: ["openDirectory", "createDirectory"],
+    });
+
+    if (folderSelection.canceled || !folderSelection.filePaths[0]) {
+      return { success: false, cancelled: true, message: "Export cancelled." };
+    }
+
+    const outputFolder = folderSelection.filePaths[0];
+    rendererWindow = new BrowserWindow({
+      show: false,
+      width: 1000,
+      height: 1200,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        preload: path.join(__dirname, "preload.js"),
+      },
+    });
+
+    const failures = [];
+    let exportedCount = 0;
+
+    for (const invoice of invoices) {
+      let tempHtmlPath = null;
+      let pdfWindow = null;
+
+      try {
+        if (app.isPackaged) {
+          const rendererPath = path.join(
+            process.resourcesPath,
+            "frontend",
+            "dist",
+            "index.html",
+          );
+          await rendererWindow.loadFile(rendererPath, {
+            hash: `/billing/invoices/${invoice.id}`,
+          });
+        } else {
+          await rendererWindow.loadURL(
+            `http://localhost:5173/#/billing/invoices/${invoice.id}`,
+          );
+        }
+
+        await rendererWindow.webContents.executeJavaScript(`
+          new Promise((resolve, reject) => {
+            const deadline = Date.now() + 20000;
+            const checkInvoice = () => {
+              const area = document.getElementById('invoice-print-area');
+              if (area && area.querySelector('.invoice-print')) {
+                resolve(true);
+                return;
+              }
+              if (Date.now() >= deadline) {
+                reject(new Error('Timed out loading invoice ${invoice.id} for PDF export.'));
+                return;
+              }
+              setTimeout(checkInvoice, 100);
+            };
+            checkInvoice();
+          });
+        `);
+        await new Promise((resolve) => setTimeout(resolve, 800));
+
+        const capture = await rendererWindow.webContents.executeJavaScript(`
+          (() => {
+            const area = document.getElementById('invoice-print-area');
+            if (!area) return { success: false, message: 'Invoice print area not found.' };
+
+            let css = '';
+            for (const sheet of document.styleSheets) {
+              try {
+                for (const rule of sheet.cssRules) {
+                  if (!(rule instanceof CSSMediaRule)) css += rule.cssText + '\\n';
+                }
+              } catch (error) {
+                // Ignore inaccessible stylesheets; the invoice styles are bundled locally.
+              }
+            }
+
+            return { success: true, html: area.innerHTML, css };
+          })()
+        `);
+
+        if (!capture.success || !capture.html) {
+          throw new Error(capture.message || "Failed to render invoice HTML.");
+        }
+
+        const html = `<!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <style>
+              *, *::before, *::after { box-sizing: border-box; }
+              html, body {
+                margin: 0;
+                padding: 0;
+                background: #fff;
+                font-family: Arial, Helvetica, sans-serif;
+                font-size: 13px;
+                color: #000;
+              }
+            </style>
+            <style>${capture.css}</style>
+          </head>
+          <body>
+            <div class="invoice-print-wrapper">${capture.html}</div>
+          </body>
+          </html>`;
+
+        tempHtmlPath = path.join(
+          os.tmpdir(),
+          `ojashwai-invoice-export-${invoice.id}-${Date.now()}.html`,
+        );
+        fs.writeFileSync(tempHtmlPath, html, "utf8");
+
+        pdfWindow = new BrowserWindow({
+          show: false,
+          width: 794,
+          height: 1123,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+          },
+        });
+        await pdfWindow.loadFile(tempHtmlPath);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        const pdfData = await pdfWindow.webContents.printToPDF({
+          printBackground: true,
+          pageSize: "A4",
+          margins: {
+            marginType: "custom",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
+          },
+        });
+
+        const sanitizeFilePart = (value) =>
+          String(value || "")
+            .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/[. ]+$/g, "")
+            .slice(0, 80);
+        const invoiceNumber =
+          sanitizeFilePart(invoice.invoice_number) || `INV-${invoice.id}`;
+        const customerName =
+          sanitizeFilePart(invoice.customer_name || invoice.bill_to_name) ||
+          "Customer";
+        const filePath = path.join(
+          outputFolder,
+          `Invoice-${invoiceNumber}-${customerName}-${invoice.id}.pdf`,
+        );
+
+        fs.writeFileSync(filePath, pdfData, { flag: "wx" });
+        exportedCount += 1;
+      } catch (error) {
+        console.error(
+          `[download-all-invoices] Failed for invoice ${invoice.id}:`,
+          error,
+        );
+        failures.push({
+          id: invoice.id,
+          invoiceNumber: invoice.invoice_number || `INV-${invoice.id}`,
+          message: error.message,
+        });
+      } finally {
+        if (pdfWindow && !pdfWindow.isDestroyed()) pdfWindow.destroy();
+        if (tempHtmlPath) {
+          try {
+            fs.unlinkSync(tempHtmlPath);
+          } catch (error) {
+            console.warn(
+              "[download-all-invoices] Could not remove temporary HTML:",
+              error.message,
+            );
+          }
+        }
+      }
+    }
+
+    return {
+      success: failures.length === 0,
+      folderPath: outputFolder,
+      totalCount: invoices.length,
+      exportedCount,
+      failures,
+    };
+  } catch (error) {
+    console.error("[download-all-invoices] Export failed:", error);
+    return { success: false, message: error.message };
+  } finally {
+    if (rendererWindow && !rendererWindow.isDestroyed()) {
+      rendererWindow.destroy();
+    }
+    bulkInvoiceExportInProgress = false;
   }
 });
 
@@ -1740,29 +1960,44 @@ ipcMain.handle("restore-database", async (event) => {
       throw new Error("Selected backup file not found");
     }
 
-    // Close database connection before restore
-    console.log("[ipc] closing database connection for restore");
+    // 1. Validate the selected file is a healthy database with our tables
     try {
-      const database = await db.getDatabase();
-      if (database) {
-        await new Promise((resolve, reject) => {
-          database.close((err) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        });
-      }
-    } catch (closeErr) {
-      console.warn("[ipc] error closing database:", closeErr);
+      const BetterSqlite = require("better-sqlite3");
+      const test = new BetterSqlite(backupPath, {
+        readonly: true,
+        fileMustExist: true,
+      });
+      const integrity = test.pragma("integrity_check", { simple: true });
+      const hasInvoices = test
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='invoices'",
+        )
+        .get();
+      test.close();
+      if (integrity !== "ok" || !hasInvoices) throw new Error("invalid");
+    } catch (e) {
+      throw new Error("Selected file is not a valid backup database");
     }
 
-    // Replace current database with backup
-    await new Promise((resolve, reject) => {
-      fs.copyFile(backupPath, dbPath, (err) => {
-        if (err) reject(err);
-        else resolve();
-      });
-    });
+    // 2. Safety copy of the current database before overwriting it
+    const safetyDir = path.join(userDataPath, "backups");
+    fs.mkdirSync(safetyDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    if (fs.existsSync(dbPath)) {
+      fs.copyFileSync(dbPath, path.join(safetyDir, `pre_restore_${stamp}.db`));
+    }
+
+    // 3. better-sqlite3 close() is synchronous and takes no callback
+    const database = await db.getDatabase();
+    if (database && database.open) database.close();
+
+    // 4. Replace the live database and remove stale journal files
+    fs.copyFileSync(backupPath, dbPath);
+    for (const ext of ["-wal", "-shm"]) {
+      try {
+        fs.unlinkSync(dbPath + ext);
+      } catch (_) {}
+    }
 
     console.log("[ipc] restore-database successful, relaunching app");
 

@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld("api", {
   getNextInvoiceNumber: () => ipcRenderer.invoke("get-next-invoice-number"),
   printInvoice: () => ipcRenderer.invoke("print-invoice"), // ✅ Already correct
   downloadInvoice: () => ipcRenderer.invoke("download-invoice"),
+  downloadAllInvoices: () => ipcRenderer.invoke("download-all-invoices"),
   downloadInvoiceSilent: () => ipcRenderer.invoke("download-invoice-silent"),
   shareWhatsapp: (payload) => ipcRenderer.invoke("share-whatsapp", payload),
 
