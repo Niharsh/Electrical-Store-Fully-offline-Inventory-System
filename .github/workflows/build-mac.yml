@@ -4,11 +4,12 @@ on:
   push:
     branches:
       - main
-  workflow_dispatch:  # Allows manual trigger from GitHub UI
+  workflow_dispatch:
 
 jobs:
   build-mac:
-      runs-on: macos-15-intel
+    runs-on: macos-15-intel
+
     steps:
       # ─────────────────────────────────────────
       # 1. Check out the repository
