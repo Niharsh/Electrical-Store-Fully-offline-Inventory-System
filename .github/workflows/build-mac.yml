@@ -9,7 +9,6 @@ on:
 jobs:
   build-mac:
       runs-on: macos-15-intel
-
     steps:
       # ─────────────────────────────────────────
       # 1. Check out the repository
