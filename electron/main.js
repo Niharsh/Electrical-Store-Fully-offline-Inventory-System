@@ -1759,7 +1759,18 @@ ipcMain.handle("get-purchase-bills", async (event) => {
   }
 });
 
-// IPC: update-purchase-bill - update purchase bill amount_paid and notes
+ipcMain.handle("get-purchase-bill-by-id", async (event, billId) => {
+  try {
+    const bill = await db.getPurchaseBillById(billId);
+    if (!bill) throw new Error(`Purchase bill ${billId} not found`);
+    return { success: true, message: "", data: bill };
+  } catch (err) {
+    console.error("[ipc] get-purchase-bill-by-id error:", err);
+    return { success: false, message: err.message, data: null };
+  }
+});
+
+// IPC: update purchase bill fields and linked inventory items
 ipcMain.handle("update-purchase-bill", async (event, billId, billData) => {
   try {
     console.log(
