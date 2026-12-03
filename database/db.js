@@ -372,6 +372,9 @@ async function initializeDatabase() {
       discount_percent REAL DEFAULT 0,
       tax_type TEXT DEFAULT 'gst',
       total_amount REAL NOT NULL,
+      amount_paid REAL NOT NULL DEFAULT 0,
+      amount_due REAL NOT NULL DEFAULT 0,
+      payment_status TEXT DEFAULT 'unpaid',
       customer_id INTEGER,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -422,6 +425,32 @@ async function initializeDatabase() {
   } catch (err) {
     // Column already exists — ignore
   }
+  try {
+    run("ALTER TABLE invoices ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0");
+  } catch (err) {
+    // Column already exists — ignore
+  }
+  try {
+    run("ALTER TABLE invoices ADD COLUMN amount_due REAL");
+  } catch (err) {
+    // Column already exists — ignore
+  }
+  try {
+    run("ALTER TABLE invoices ADD COLUMN payment_status TEXT DEFAULT 'unpaid'");
+  } catch (err) {
+    // Column already exists — ignore
+  }
+  run(`
+    UPDATE invoices
+    SET amount_paid = COALESCE(amount_paid, 0),
+        amount_due = MAX(0, total_amount - COALESCE(amount_paid, 0)),
+        payment_status = CASE
+          WHEN COALESCE(amount_paid, 0) >= total_amount THEN 'paid'
+          WHEN COALESCE(amount_paid, 0) > 0 THEN 'partial'
+          ELSE 'unpaid'
+        END
+    WHERE amount_due IS NULL
+  `);
   run(`
     CREATE TABLE IF NOT EXISTS invoice_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1354,9 +1383,10 @@ function createInvoice(invoiceData) {
         bill_to_gstin, bill_to_state,
         ship_same_as_bill, ship_to_name, ship_to_address, ship_to_gstin, ship_to_state,
         place_of_supply, eway_bill_no, invoice_number,
-        notes, discount_percent, tax_type, total_amount, customer_id,
+        notes, discount_percent, tax_type, total_amount, amount_paid,
+        amount_due, payment_status, customer_id,
         additional_discount_amount, additional_discount_type
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         invoiceData.customer_name,
         invoiceData.customer_phone || "",
@@ -1375,6 +1405,9 @@ function createInvoice(invoiceData) {
         invoiceDiscountPercent,
         tax_type,
         finalTotal,
+        0,
+        finalTotal,
+        "unpaid",
         invoiceData.customer_id || null,
         addlDiscountAmount,
         addlDiscountType,
@@ -1515,6 +1548,37 @@ function deleteInvoice(id) {
 
   // Delete invoice
   run("DELETE FROM invoices WHERE id = ?", [id]);
+}
+
+function updateInvoicePayment(id, amountPaid) {
+  getDatabase();
+  const paid = Number(amountPaid);
+  if (!Number.isFinite(paid) || paid < 0) {
+    throw new Error("Amount paid must be a valid non-negative amount");
+  }
+
+  const invoice = get("SELECT total_amount FROM invoices WHERE id = ?", [id]);
+  if (!invoice) throw new Error(`Invoice ${id} not found`);
+  const total = Number(invoice.total_amount);
+  if (paid > total) {
+    throw new Error("Amount paid cannot exceed the invoice total");
+  }
+
+  run(
+    `UPDATE invoices SET
+      amount_paid = ?,
+      amount_due = ?,
+      payment_status = ?,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?`,
+    [
+      paid,
+      total - paid,
+      paid >= total ? "paid" : paid > 0 ? "partial" : "unpaid",
+      id,
+    ],
+  );
+  return getInvoiceById(id);
 }
 
 function updateInvoice(id, invoiceData) {
@@ -1661,6 +1725,12 @@ function updateInvoice(id, invoiceData) {
         discount_percent  = ?,
         tax_type          = ?,
         total_amount      = ?,
+        amount_due        = MAX(0, ? - amount_paid),
+        payment_status    = CASE
+          WHEN amount_paid >= ? THEN 'paid'
+          WHEN amount_paid > 0 THEN 'partial'
+          ELSE 'unpaid'
+        END,
         customer_id       = ?,
         additional_discount_amount = ?,
         additional_discount_type   = ?,
@@ -1686,6 +1756,8 @@ function updateInvoice(id, invoiceData) {
         invoiceData.notes || "",
         parseFloat(invoiceData.discount_percent) || 0,
         tax_typeUpdate,
+        finalTotal,
+        finalTotal,
         finalTotal,
         invoiceData.customer_id || null,
         addlDiscountAmountUpdate,
@@ -2112,6 +2184,8 @@ function getSalesOverview(period = "month") {
       query = `
         SELECT 
           COALESCE(SUM(total_amount), 0) as total_sales,
+          COALESCE(SUM(amount_paid), 0) as total_paid,
+          COALESCE(SUM(amount_due), 0) as total_due,
           COUNT(*) as bill_count
         FROM invoices
         WHERE strftime('%Y', created_at) = ?
@@ -2125,6 +2199,8 @@ function getSalesOverview(period = "month") {
       query = `
         SELECT 
           COALESCE(SUM(total_amount), 0) as total_sales,
+          COALESCE(SUM(amount_paid), 0) as total_paid,
+          COALESCE(SUM(amount_due), 0) as total_due,
           COUNT(*) as bill_count
         FROM invoices
         WHERE strftime('%Y-%m', created_at) = ?
@@ -2138,8 +2214,8 @@ function getSalesOverview(period = "month") {
       success: true,
       data: {
         total_sales: result?.total_sales || 0,
-        total_paid: 0, // TODO: Track payments separately if needed
-        total_due: 0, // TODO: Track due amounts separately if needed
+        total_paid: result?.total_paid || 0,
+        total_due: result?.total_due || 0,
         bill_count: result?.bill_count || 0,
       },
     };
@@ -2977,6 +3053,7 @@ module.exports = {
   getInvoices,
   getInvoiceById,
   deleteInvoice,
+  updateInvoicePayment,
   updateInvoice,
   getDashboardSummary,
   getLowStockItems,

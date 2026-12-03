@@ -60,12 +60,11 @@ export const PurchaseBillsProvider = ({ children }) => {
         throw new Error(response.message || 'Failed to fetch purchase summary');
       }
 
-      // Sanitize values in summary
       const sanitizedData = {
         total_purchases: response.data?.total_purchases || 0,
         total_paid: response.data?.total_paid || 0,
-        total_due: (response.data?.total_due !== null && response.data?.total_due !== undefined) 
-          ? response.data.total_due 
+        total_due: (response.data?.total_due !== null && response.data?.total_due !== undefined)
+          ? response.data.total_due
           : 0,
         bill_count: response.data?.bill_count || 0,
       };
@@ -73,7 +72,6 @@ export const PurchaseBillsProvider = ({ children }) => {
     } catch (err) {
       setError(err.message || 'Failed to fetch purchase summary');
       console.error('[PurchaseBillsContext] fetchSummary error:', err);
-      // Set safe defaults on error
       setSummary({
         total_purchases: 0,
         total_paid: 0,

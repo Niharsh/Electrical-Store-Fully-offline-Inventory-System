@@ -1527,6 +1527,16 @@ ipcMain.handle("delete-invoice", (event, invoiceId) => {
   }
 });
 
+ipcMain.handle("update-invoice-payment", (event, invoiceId, amountPaid) => {
+  try {
+    const updated = db.updateInvoicePayment(invoiceId, amountPaid);
+    return { success: true, message: "", data: updated };
+  } catch (err) {
+    console.error("[ipc] update-invoice-payment error:", err);
+    return { success: false, message: err.message, data: null };
+  }
+});
+
 // IPC: update-invoice - update invoice metadata
 ipcMain.handle("update-invoice", (event, invoiceId, invoiceData) => {
   try {

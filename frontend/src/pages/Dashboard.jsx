@@ -5,6 +5,7 @@ import { useSalesBills } from '../context/SalesBillsContext';
 import { usePurchaseBills } from '../context/PurchaseBillsContext';
 import PurchasesTable from '../components/SalesAndPurchases/PurchasesTable';
 import PurchasesForm from '../components/SalesAndPurchases/PurchasesForm';
+import OutstandingSalesInvoices from '../components/SalesAndPurchases/OutstandingSalesInvoices';
 
 /**
  * Dashboard Page - Overview of electrical store inventory and billing
@@ -221,7 +222,7 @@ const Dashboard = () => {
         </div>
 
         {/* 4-Card Summary */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 mb-8">
           <div className="bg-green-50 border-l-4 border-green-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
@@ -245,7 +246,7 @@ const Dashboard = () => {
           <div className="bg-emerald-50 border-l-4 border-emerald-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-gray-600 text-sm mb-2">Total Amount Paid</p>
+                <p className="text-gray-600 text-sm mb-2">Purchase Amount Paid</p>
                 <p className="text-4xl font-bold text-emerald-600">₹{(parseFloat(salesSummary.total_paid || 0) + parseFloat(purchaseSummary.total_paid || 0)).toFixed(2)}</p>
               </div>
               <div className="text-5xl opacity-20">💰</div>
@@ -255,12 +256,38 @@ const Dashboard = () => {
           <div className="bg-orange-50 border-l-4 border-orange-600 p-6 rounded-lg shadow">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-gray-600 text-sm mb-2">Total Amount Due</p>
+                <p className="text-gray-600 text-sm mb-2">Purchase Amount Due</p>
                 <p className="text-4xl font-bold text-orange-600">₹{(parseFloat(salesSummary.total_due || 0) + parseFloat(purchaseSummary.total_due || 0)).toFixed(2)}</p>
               </div>
               <div className="text-5xl opacity-20">📋</div>
             </div>
           </div>
+
+          <div className="bg-teal-50 border-l-4 border-teal-600 p-6 rounded-lg shadow">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-gray-600 text-sm mb-2">Sales Amount Paid</p>
+                <p className="text-4xl font-bold text-teal-700">₹{parseFloat(salesSummary.total_paid || 0).toFixed(2)}</p>
+              </div>
+              <div className="text-5xl opacity-20">✅</div>
+            </div>
+          </div>
+
+          <div className="bg-rose-50 border-l-4 border-rose-600 p-6 rounded-lg shadow">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-gray-600 text-sm mb-2">Sales Amount Due</p>
+                <p className="text-4xl font-bold text-rose-700">₹{parseFloat(salesSummary.total_due || 0).toFixed(2)}</p>
+              </div>
+              <div className="text-5xl opacity-20">🧾</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mb-8">
+          <OutstandingSalesInvoices
+            onPaymentUpdated={() => fetchSalesSummary(salesPurchasesPeriod)}
+          />
         </div>
 
         {/* Purchase Management Section */}

@@ -25,7 +25,6 @@ export const SalesBillsProvider = ({ children }) => {
       const data = response.data?.results || response.data || [];
       setSalesBills(Array.isArray(data) ? data : []);
 
-      // Calculate summary from bills
       const total_sales = data.reduce((sum, bill) => sum + parseFloat(bill.total_amount || 0), 0);
       setSummary({
         total_sales,
@@ -66,7 +65,6 @@ export const SalesBillsProvider = ({ children }) => {
       const message = err.message || 'Failed to fetch sales summary';
       setError(message);
       console.error('[SalesBillsContext] fetchSummary error:', err);
-      // Set safe defaults on error
       setSummary({
         total_sales: 0,
         total_paid: 0,

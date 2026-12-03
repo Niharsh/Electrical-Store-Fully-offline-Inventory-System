@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld("api", {
   getInvoices: () => ipcRenderer.invoke("get-invoices"),
   getInvoiceById: (invoiceId) =>
     ipcRenderer.invoke("get-invoice-by-id", invoiceId),
+  updateInvoicePayment: (invoiceId, amountPaid) =>
+    ipcRenderer.invoke("update-invoice-payment", invoiceId, amountPaid),
   deleteInvoice: (invoiceId) => ipcRenderer.invoke("delete-invoice", invoiceId),
   updateInvoice: (invoiceId, invoiceData) =>
     ipcRenderer.invoke("update-invoice", invoiceId, invoiceData),

@@ -103,6 +103,26 @@ export const InvoiceProvider = ({ children }) => {
     }
   }, [invoices, currentInvoice]);
 
+  const updateInvoicePayment = useCallback(async (id, amountPaid) => {
+    if (!window?.api?.updateInvoicePayment) {
+      throw new Error('window.api.updateInvoicePayment not available');
+    }
+
+    const response = await window.api.updateInvoicePayment(id, amountPaid);
+    if (!response || response.success === false || !response.data) {
+      throw new Error(response?.message || 'Failed to update invoice payment');
+    }
+
+    const updated = response.data;
+    setInvoices((current) => current.map((invoice) => (
+      invoice.id === id ? { ...invoice, ...updated } : invoice
+    )));
+    setCurrentInvoice((current) => (
+      current?.id === id ? { ...current, ...updated } : current
+    ));
+    return updated;
+  }, []);
+
   // Delete invoice
   const deleteInvoice = useCallback(async (id) => {
     try {
@@ -135,6 +155,7 @@ export const InvoiceProvider = ({ children }) => {
     fetchInvoice,
     createInvoice,
     updateInvoice,
+    updateInvoicePayment,
     deleteInvoice,
   };
 
