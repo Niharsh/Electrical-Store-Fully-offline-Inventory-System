@@ -48,10 +48,10 @@ const Navigation = () => {
 
   return (
     <nav className="bg-gray-900 text-white">
-      <div className="w-full px-10">
-        <div className="flex justify-between items-center py-4">
+      <div className="w-full px-6">
+        <div className="flex flex-wrap justify-between items-center gap-4 py-4">
           {/* Navigation Links */}
-          <ul className="flex space-x-6 text-lg font-semibold">
+          <ul className="flex flex-wrap gap-x-4 gap-y-2 text-base font-semibold">
             <li>
               <Link
                 to="/"
@@ -78,6 +78,14 @@ const Navigation = () => {
             </li>
             <li>
               <Link
+                to="/customers"
+                className="hover:text-sky-400 transition-colors"
+              >
+                Customers
+              </Link>
+            </li>
+            <li>
+              <Link
                 to="/settings"
                 className="hover:text-sky-400 transition-colors"
               >
@@ -87,7 +95,7 @@ const Navigation = () => {
           </ul>
 
           {/* Global Search Bar */}
-          <div className="relative">
+          <div className="relative w-full max-w-sm">
             <form onSubmit={handleSearch} className="flex items-center gap-2 bg-gray-800 px-3 py-2 rounded-lg">
               <svg className="w-5 h-5 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />

@@ -969,6 +969,37 @@ ipcMain.handle("share-whatsapp", async (event, payload) => {
   }
 });
 
+ipcMain.handle("open-customer-whatsapp", async (event, phoneNumber) => {
+  try {
+    let digits = String(phoneNumber || "").replace(/\D/g, "");
+    if (!digits) throw new Error("Customer phone number is missing");
+    if (digits.length === 10) digits = `91${digits}`;
+    else if (digits.length === 11 && digits.startsWith("0")) {
+      digits = `91${digits.slice(1)}`;
+    }
+
+    await shell.openExternal(`https://wa.me/${digits}`);
+    return { success: true };
+  } catch (err) {
+    console.error("[open-customer-whatsapp] Error:", err.message);
+    return { success: false, message: err.message };
+  }
+});
+
+ipcMain.handle("call-customer", async (event, phoneNumber) => {
+  try {
+    const rawPhone = String(phoneNumber || "").trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    if (!digits) throw new Error("Customer phone number is missing");
+    const target = rawPhone.startsWith("+") ? `+${digits}` : digits;
+    await shell.openExternal(`tel:${target}`);
+    return { success: true };
+  } catch (err) {
+    console.error("[call-customer] Error:", err.message);
+    return { success: false, message: err.message };
+  }
+});
+
 // IPC: add-product - insert product with batches into SQLite
 ipcMain.handle("add-product", async (event, productData) => {
   try {
@@ -1529,6 +1560,16 @@ ipcMain.handle("get-all-customers", async (event) => {
     return { success: true, data: customers };
   } catch (err) {
     console.error("[ipc] get-all-customers error:", err);
+    return { success: false, message: err.message, data: [] };
+  }
+});
+
+ipcMain.handle("get-customer-invoices", async (event, customerId) => {
+  try {
+    const invoices = await db.getCustomerInvoices(customerId);
+    return { success: true, data: invoices };
+  } catch (err) {
+    console.error("[ipc] get-customer-invoices error:", err);
     return { success: false, message: err.message, data: [] };
   }
 });

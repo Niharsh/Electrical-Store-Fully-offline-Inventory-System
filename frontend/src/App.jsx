@@ -14,6 +14,7 @@ import Dashboard from './pages/Dashboard';
 import Inventory from './pages/Inventory';
 import Billing from './pages/Billing';
 import Settings from './pages/Settings';
+import Customers from './pages/Customers';
 import ProductSearch from './pages/ProductSearch';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
@@ -79,6 +80,17 @@ function AuthenticatedLayout() {
                       <ProtectedRoute>
                         <main className="w-full px-6 py-8 lg:px-8">
                           <Billing />
+                        </main>
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  <Route
+                    path="/customers"
+                    element={
+                      <ProtectedRoute>
+                        <main className="w-full px-6 py-8 lg:px-8">
+                          <Customers />
                         </main>
                       </ProtectedRoute>
                     }

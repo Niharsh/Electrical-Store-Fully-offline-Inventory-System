@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld("api", {
 
   // Customers
   getAllCustomers: () => ipcRenderer.invoke("get-all-customers"),
+  getCustomerInvoices: (customerId) =>
+    ipcRenderer.invoke("get-customer-invoices", customerId),
   getCustomerById: (customerId) =>
     ipcRenderer.invoke("get-customer-by-id", customerId),
   searchCustomers: (searchTerm) =>
@@ -110,6 +112,10 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("save-or-update-customer", customerData),
   updateCustomer: (customerId, customerData) =>
     ipcRenderer.invoke("update-customer", customerId, customerData),
+  openCustomerWhatsApp: (phoneNumber) =>
+    ipcRenderer.invoke("open-customer-whatsapp", phoneNumber),
+  callCustomer: (phoneNumber) =>
+    ipcRenderer.invoke("call-customer", phoneNumber),
 
   // Dashboard
   getDashboardSummary: () => ipcRenderer.invoke("get-dashboard-summary"),

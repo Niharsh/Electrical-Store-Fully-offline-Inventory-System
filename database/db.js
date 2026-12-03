@@ -326,6 +326,7 @@ async function initializeDatabase() {
       bill_to_gstin VARCHAR(20),
       bill_to_state VARCHAR(100),
       ship_to_name VARCHAR(255),
+      ship_to_phone TEXT,
       ship_to_address TEXT,
       ship_to_gstin VARCHAR(20),
       ship_to_state VARCHAR(100),
@@ -339,6 +340,11 @@ async function initializeDatabase() {
   // Add notes/remark column to customers table
   try {
     run("ALTER TABLE customers ADD COLUMN notes TEXT DEFAULT ''");
+  } catch (e) {
+    /* column already exists */
+  }
+  try {
+    run("ALTER TABLE customers ADD COLUMN ship_to_phone TEXT");
   } catch (e) {
     /* column already exists */
   }
@@ -1784,12 +1790,56 @@ function getAllCustomers() {
   getDatabase();
   try {
     const customers = all(
-      "SELECT * FROM customers ORDER BY customer_name ASC",
-      [],
+      `SELECT c.*,
+        COUNT(DISTINCT i.id) AS invoice_count,
+        COALESCE(SUM(i.total_amount), 0) AS total_invoiced,
+        MAX(i.created_at) AS last_invoice_date
+      FROM customers c
+      LEFT JOIN invoices i ON (
+        i.customer_id = c.id OR (
+          i.customer_id IS NULL AND (
+            (c.phone_number IS NOT NULL AND TRIM(c.phone_number) != '' AND i.customer_phone = c.phone_number)
+            OR (i.customer_name = c.customer_name AND
+              (i.customer_phone IS NULL OR TRIM(i.customer_phone) = '' OR c.phone_number IS NULL OR TRIM(c.phone_number) = ''))
+          )
+        )
+      )
+      GROUP BY c.id
+      ORDER BY c.customer_name COLLATE NOCASE ASC`,
     );
     return customers || [];
   } catch (err) {
     console.error("[db] getAllCustomers error:", err);
+    throw err;
+  }
+}
+
+function getCustomerInvoices(customerId) {
+  getDatabase();
+  try {
+    return all(
+      `SELECT
+        i.id, i.invoice_number, i.customer_name, i.bill_to_name,
+        i.created_at, i.total_amount,
+        COUNT(DISTINCT ii.id) AS item_count
+      FROM customers c
+      JOIN invoices i ON (
+        i.customer_id = c.id OR (
+          i.customer_id IS NULL AND (
+            (c.phone_number IS NOT NULL AND TRIM(c.phone_number) != '' AND i.customer_phone = c.phone_number)
+            OR (i.customer_name = c.customer_name AND
+              (i.customer_phone IS NULL OR TRIM(i.customer_phone) = '' OR c.phone_number IS NULL OR TRIM(c.phone_number) = ''))
+          )
+        )
+      )
+      LEFT JOIN invoice_items ii ON ii.invoice_id = i.id
+      WHERE c.id = ?
+      GROUP BY i.id
+      ORDER BY i.created_at DESC, i.id DESC`,
+      [customerId],
+    );
+  } catch (err) {
+    console.error("[db] getCustomerInvoices error:", err);
     throw err;
   }
 }
@@ -1830,6 +1880,7 @@ function saveOrUpdateCustomer(customerData) {
       bill_to_gstin,
       bill_to_state,
       ship_to_name,
+      ship_to_phone,
       ship_to_address,
       ship_to_gstin,
       ship_to_state,
@@ -1839,7 +1890,7 @@ function saveOrUpdateCustomer(customerData) {
 
     // Check if customer with same name and phone already exists
     const existing = get(
-      "SELECT id FROM customers WHERE customer_name = ? AND phone_number = ?",
+      "SELECT id FROM customers WHERE customer_name = ? AND phone_number IS ?",
       [customer_name, phone_number],
     );
 
@@ -1848,7 +1899,7 @@ function saveOrUpdateCustomer(customerData) {
       run(
         `UPDATE customers SET 
           bill_to_address = ?, bill_to_gstin = ?, bill_to_state = ?,
-          ship_to_name = ?, ship_to_address = ?, ship_to_gstin = ?, ship_to_state = ?,
+          ship_to_name = ?, ship_to_phone = ?, ship_to_address = ?, ship_to_gstin = ?, ship_to_state = ?,
           discount = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?`,
         [
@@ -1856,6 +1907,7 @@ function saveOrUpdateCustomer(customerData) {
           bill_to_gstin || null,
           bill_to_state || null,
           ship_to_name || null,
+          ship_to_phone || null,
           ship_to_address || null,
           ship_to_gstin || null,
           ship_to_state || null,
@@ -1871,9 +1923,9 @@ function saveOrUpdateCustomer(customerData) {
         `INSERT INTO customers (
           customer_name, phone_number,
           bill_to_address, bill_to_gstin, bill_to_state,
-          ship_to_name, ship_to_address, ship_to_gstin, ship_to_state,
+          ship_to_name, ship_to_phone, ship_to_address, ship_to_gstin, ship_to_state,
           discount, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           customer_name,
           phone_number || null,
@@ -1881,6 +1933,7 @@ function saveOrUpdateCustomer(customerData) {
           bill_to_gstin || null,
           bill_to_state || null,
           ship_to_name || null,
+          ship_to_phone || null,
           ship_to_address || null,
           ship_to_gstin || null,
           ship_to_state || null,
@@ -1899,6 +1952,9 @@ function saveOrUpdateCustomer(customerData) {
 function updateCustomer(customerId, customerData) {
   getDatabase();
   try {
+    const existing = get("SELECT * FROM customers WHERE id = ?", [customerId]);
+    if (!existing) throw new Error(`Customer ${customerId} not found`);
+
     const {
       customer_name,
       phone_number,
@@ -1906,6 +1962,7 @@ function updateCustomer(customerId, customerData) {
       bill_to_gstin,
       bill_to_state,
       ship_to_name,
+      ship_to_phone,
       ship_to_address,
       ship_to_gstin,
       ship_to_state,
@@ -1913,11 +1970,30 @@ function updateCustomer(customerId, customerData) {
       notes,
     } = customerData;
 
+    exec("BEGIN TRANSACTION");
+    run(
+      `UPDATE invoices SET customer_id = ?
+      WHERE customer_id IS NULL AND (
+        (? IS NOT NULL AND TRIM(?) != '' AND customer_phone = ?)
+        OR (customer_name = ? AND
+          (customer_phone IS NULL OR TRIM(customer_phone) = '' OR ? IS NULL OR TRIM(?) = ''))
+      )`,
+      [
+        customerId,
+        existing.phone_number,
+        existing.phone_number,
+        existing.phone_number,
+        existing.customer_name,
+        existing.phone_number,
+        existing.phone_number,
+      ],
+    );
+
     run(
       `UPDATE customers SET 
         customer_name = ?, phone_number = ?,
         bill_to_address = ?, bill_to_gstin = ?, bill_to_state = ?,
-        ship_to_name = ?, ship_to_address = ?, ship_to_gstin = ?, ship_to_state = ?,
+        ship_to_name = ?, ship_to_phone = ?, ship_to_address = ?, ship_to_gstin = ?, ship_to_state = ?,
         discount = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`,
       [
@@ -1927,6 +2003,7 @@ function updateCustomer(customerId, customerData) {
         bill_to_gstin || null,
         bill_to_state || null,
         ship_to_name || null,
+        ship_to_phone || null,
         ship_to_address || null,
         ship_to_gstin || null,
         ship_to_state || null,
@@ -1935,8 +2012,14 @@ function updateCustomer(customerId, customerData) {
         customerId,
       ],
     );
+    exec("COMMIT");
     return getCustomerById(customerId);
   } catch (err) {
+    try {
+      exec("ROLLBACK");
+    } catch (rollbackErr) {
+      console.error("[db] updateCustomer rollback error:", rollbackErr);
+    }
     console.error("[db] updateCustomer error:", err);
     throw err;
   }
@@ -2907,6 +2990,7 @@ module.exports = {
   updatePurchaseBill,
   deletePurchaseBill,
   getAllCustomers,
+  getCustomerInvoices,
   getCustomerById,
   searchCustomers,
   saveOrUpdateCustomer,
