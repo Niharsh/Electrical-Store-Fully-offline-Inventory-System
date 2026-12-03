@@ -30,12 +30,15 @@ const ProductAutocomplete = ({ products = [], onSelectProduct, isLoading, result
       return;
     }
 
-    // Perform local filtering using startsWith (case-insensitive)
-    const searchTerm = inputValue.trim().toLowerCase();
-    const filtered = products.filter(product =>
-      product.name.toLowerCase().startsWith(searchTerm)
-    );
-
+    // Match anywhere in the name; prefix matches are listed first
+  const searchTerm = inputValue.trim().toLowerCase();
+  const filtered = products
+    .filter(product => product.name.toLowerCase().includes(searchTerm))
+    .sort((a, b) => {
+      const aStarts = a.name.toLowerCase().startsWith(searchTerm) ? 0 : 1;
+      const bStarts = b.name.toLowerCase().startsWith(searchTerm) ? 0 : 1;
+      return aStarts - bStarts;
+    });
     console.log(`🔍 Local filter: "${inputValue}" → ${filtered.length} results`);
     setSuggestions(filtered);
     setIsOpen(filtered.length > 0);

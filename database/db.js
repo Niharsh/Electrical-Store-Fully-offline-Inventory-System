@@ -456,6 +456,27 @@ async function initializeDatabase() {
     );
   `);
 
+  run(`
+    CREATE TABLE IF NOT EXISTS purchase_bill_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_bill_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      batch_id INTEGER NOT NULL,
+      product_name TEXT NOT NULL,
+      hsn_code TEXT,
+      unit TEXT,
+      quantity_received REAL NOT NULL,
+      cost_price REAL NOT NULL DEFAULT 0,
+      selling_rate REAL NOT NULL DEFAULT 0,
+      mrp REAL NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (purchase_bill_id) REFERENCES purchase_bills(id) ON DELETE CASCADE,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (batch_id) REFERENCES batches(id)
+    );
+  `);
+
   // Owner account management (single-owner offline app)
   run(`
     CREATE TABLE IF NOT EXISTS owners (
@@ -2099,88 +2120,227 @@ function getPurchaseOverview(period = "month") {
 
 // ========== PURCHASE BILL CRUD FUNCTIONS ==========
 
+function getOrCreatePurchaseWholesaler(name, contactNumber) {
+  const wholesalerName = String(name || "").trim();
+  if (!wholesalerName) {
+    throw new Error("Wholesaler name is required");
+  }
+
+  const existing = get(
+    "SELECT id FROM wholesalers WHERE LOWER(name) = LOWER(?)",
+    [wholesalerName],
+  );
+  if (existing) {
+    if (contactNumber !== undefined) {
+      run(
+        "UPDATE wholesalers SET contactNumber = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [contactNumber || null, existing.id],
+      );
+    }
+    return existing.id;
+  }
+
+  return run(
+    "INSERT INTO wholesalers (name, contactNumber, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+    [wholesalerName, contactNumber || null],
+  ).lastID;
+}
+
+function normalizePurchaseItem(item) {
+  const productName = String(item.product_name || "").trim();
+  const quantity = Number(item.quantity);
+  const costPrice = Number(item.cost_price);
+  const sellingRate = Number(item.selling_rate);
+  const mrp = Number(item.mrp);
+
+  if (!productName) throw new Error("Product name is required");
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    throw new Error(`Invalid quantity for ${productName}`);
+  }
+  for (const [label, value] of [
+    ["cost price", costPrice],
+    ["selling rate", sellingRate],
+    ["MRP", mrp],
+  ]) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new Error(`Invalid ${label} for ${productName}`);
+    }
+  }
+
+  return {
+    product_name: productName,
+    hsn_code: String(item.hsn_code || "").trim(),
+    unit: String(item.unit || "PCS").trim() || "PCS",
+    quantity,
+    cost_price: costPrice,
+    selling_rate: sellingRate,
+    mrp,
+  };
+}
+
+function insertPurchaseBillItem(purchaseBillId, item, wholesalerId, index) {
+  const product = get(
+    "SELECT * FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
+    [item.product_name],
+  );
+  let productId;
+
+  if (product) {
+    productId = product.id;
+    run(
+      `UPDATE products SET name = ?, hsn = ?, unit = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        item.product_name,
+        item.hsn_code || product.hsn,
+        item.unit || product.unit,
+        productId,
+      ],
+    );
+  } else {
+    productId = run(
+      `INSERT INTO products (name, product_type, hsn, unit)
+       VALUES (?, 'general', ?, ?)`,
+      [item.product_name, item.hsn_code || null, item.unit],
+    ).lastID;
+  }
+
+  const batchNumber = `PUR-${purchaseBillId}-${Date.now()}-${index}`;
+  const batchId = run(
+    `INSERT INTO batches (
+      product_id, batch_number, mrp, selling_rate, cost_price,
+      quantity, wholesaler_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      productId,
+      batchNumber,
+      item.mrp,
+      item.selling_rate,
+      item.cost_price,
+      item.quantity,
+      wholesalerId,
+    ],
+  ).lastID;
+
+  run(
+    `INSERT INTO purchase_bill_items (
+      purchase_bill_id, product_id, batch_id, product_name, hsn_code, unit,
+      quantity_received, cost_price, selling_rate, mrp
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      purchaseBillId,
+      productId,
+      batchId,
+      item.product_name,
+      item.hsn_code || null,
+      item.unit,
+      item.quantity,
+      item.cost_price,
+      item.selling_rate,
+      item.mrp,
+    ],
+  );
+}
+
+function getPurchaseBillByIdInternal(id) {
+  const bill = get(
+    `SELECT
+      pb.id, pb.bill_number, pb.purchase_date, pb.total_amount,
+      pb.amount_paid, pb.amount_due, pb.payment_status, pb.notes,
+      pb.wholesaler_id, w.name AS wholesaler_name,
+      w.contactNumber AS wholesaler_contact
+    FROM purchase_bills pb
+    LEFT JOIN wholesalers w ON pb.wholesaler_id = w.id
+    WHERE pb.id = ?`,
+    [id],
+  );
+  if (!bill) return null;
+
+  const items = all(
+    `SELECT
+      pbi.id, pbi.product_id, pbi.batch_id, pbi.product_name,
+      pbi.hsn_code, pbi.unit, pbi.quantity_received AS quantity,
+      pbi.cost_price, pbi.selling_rate, pbi.mrp, b.quantity AS inventory_quantity
+    FROM purchase_bill_items pbi
+    LEFT JOIN batches b ON b.id = pbi.batch_id
+    WHERE pbi.purchase_bill_id = ?
+    ORDER BY pbi.id`,
+    [id],
+  ).map((item) => ({
+    ...item,
+    quantity: Number(item.quantity) || 0,
+    cost_price: Number(item.cost_price) || 0,
+    selling_rate: Number(item.selling_rate) || 0,
+    mrp: Number(item.mrp) || 0,
+    inventory_quantity: Number(item.inventory_quantity) || 0,
+  }));
+
+  return {
+    ...bill,
+    bill_number: bill.bill_number || "",
+    purchase_date: bill.purchase_date || "",
+    wholesaler_name: bill.wholesaler_name || "",
+    wholesaler_contact: bill.wholesaler_contact || "",
+    total_amount: Number(bill.total_amount) || 0,
+    amount_paid: Number(bill.amount_paid) || 0,
+    amount_due: Number(bill.amount_due) || 0,
+    payment_status: bill.payment_status || "unpaid",
+    notes: bill.notes || "",
+    items,
+    has_item_details: items.length > 0,
+  };
+}
+
 function createPurchaseBill(billData) {
   getDatabase();
 
   try {
-    // Parse and validate numeric values
-    const total_amount = parseFloat(billData.total_amount) || 0;
-    const amount_paid = parseFloat(billData.amount_paid) || 0;
-    const amount_due = total_amount - amount_paid;
-
-    // Handle wholesaler: look up by name or create if doesn't exist
-    let wholesaler_id = billData.wholesaler_id;
-
-    if (!wholesaler_id && billData.wholesaler_name) {
-      // Try to find existing wholesaler by name
-      const existing = get("SELECT id FROM wholesalers WHERE name = ?", [
-        billData.wholesaler_name,
-      ]);
-
-      if (existing) {
-        wholesaler_id = existing.id;
-      } else {
-        // Create new wholesaler if it doesn't exist
-        const result = run(
-          "INSERT INTO wholesalers (name, contactNumber, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-          [billData.wholesaler_name, billData.contact_number || null],
-        );
-        wholesaler_id = result.lastID;
-      }
+    exec("BEGIN TRANSACTION");
+    const totalAmount = Number(billData.total_amount);
+    const amountPaid = billData.amount_paid === undefined
+      ? 0
+      : Number(billData.amount_paid);
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      throw new Error("Total amount must be greater than 0");
+    }
+    if (!Number.isFinite(amountPaid) || amountPaid < 0 || amountPaid > totalAmount) {
+      throw new Error("Amount paid must be between 0 and the total amount");
     }
 
-    if (!wholesaler_id) {
-      throw new Error("Wholesaler ID or name is required");
-    }
-
-    // Insert purchase bill
+    const wholesalerId = billData.wholesaler_id || getOrCreatePurchaseWholesaler(
+      billData.wholesaler_name,
+      billData.contact_number,
+    );
     const result = run(
       `INSERT INTO purchase_bills (
-        bill_number, purchase_date, wholesaler_id, total_amount, 
+        bill_number, purchase_date, wholesaler_id, total_amount,
         amount_paid, amount_due, payment_status, notes, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
       [
         billData.bill_number || null,
         billData.purchase_date || null,
-        wholesaler_id,
-        total_amount,
-        amount_paid,
-        amount_due,
-        amount_paid >= total_amount
-          ? "paid"
-          : amount_paid > 0
-            ? "partial"
-            : "unpaid",
+        wholesalerId,
+        totalAmount,
+        amountPaid,
+        totalAmount - amountPaid,
+        amountPaid >= totalAmount ? "paid" : amountPaid > 0 ? "partial" : "unpaid",
         billData.notes || null,
       ],
     );
 
-    // Fetch the created bill with wholesaler info
-    const bill = get(
-      `SELECT 
-        pb.id, pb.bill_number, pb.purchase_date, pb.total_amount, 
-        pb.amount_paid, pb.amount_due, pb.payment_status, pb.notes,
-        w.name as wholesaler_name, w.contactNumber as wholesaler_contact
-      FROM purchase_bills pb
-      LEFT JOIN wholesalers w ON pb.wholesaler_id = w.id
-      WHERE pb.id = ?`,
-      [result.lastID],
-    );
+    const items = Array.isArray(billData.items) ? billData.items : [];
+    items.forEach((rawItem, index) => {
+      insertPurchaseBillItem(result.lastID, normalizePurchaseItem(rawItem), wholesalerId, index);
+    });
 
-    // Ensure all numeric fields are properly converted
-    return {
-      id: bill.id,
-      bill_number: bill.bill_number || "",
-      purchase_date: bill.purchase_date || "",
-      wholesaler_name: bill.wholesaler_name || "",
-      wholesaler_contact: bill.wholesaler_contact || "",
-      total_amount: parseFloat(bill.total_amount) || 0,
-      amount_paid: parseFloat(bill.amount_paid) || 0,
-      amount_due: parseFloat(bill.amount_due) || 0,
-      payment_status: bill.payment_status || "unpaid",
-      notes: bill.notes || "",
-    };
+    exec("COMMIT");
+    return getPurchaseBillByIdInternal(result.lastID);
   } catch (error) {
+    try {
+      exec("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("[db] createPurchaseBill rollback error:", rollbackError);
+    }
     console.error("[db] createPurchaseBill error:", error);
     throw error;
   }
@@ -2191,8 +2351,8 @@ function getPurchaseBills() {
 
   try {
     const bills = all(
-      `SELECT 
-        pb.id, pb.bill_number, pb.purchase_date, pb.total_amount, 
+      `SELECT
+        pb.id, pb.bill_number, pb.purchase_date, pb.total_amount,
         pb.amount_paid, pb.amount_due, pb.payment_status, pb.notes,
         w.name as wholesaler_name, w.contactNumber as wholesaler_contact
       FROM purchase_bills pb
@@ -2200,16 +2360,15 @@ function getPurchaseBills() {
       ORDER BY pb.created_at DESC`,
     );
 
-    // Ensure all numeric fields are properly converted
     return (bills || []).map((bill) => ({
-      id: bill.id,
+      ...bill,
       bill_number: bill.bill_number || "",
       purchase_date: bill.purchase_date || "",
       wholesaler_name: bill.wholesaler_name || "",
       wholesaler_contact: bill.wholesaler_contact || "",
-      total_amount: parseFloat(bill.total_amount) || 0,
-      amount_paid: parseFloat(bill.amount_paid) || 0,
-      amount_due: parseFloat(bill.amount_due) || 0,
+      total_amount: Number(bill.total_amount) || 0,
+      amount_paid: Number(bill.amount_paid) || 0,
+      amount_due: Number(bill.amount_due) || 0,
       payment_status: bill.payment_status || "unpaid",
       notes: bill.notes || "",
     }));
@@ -2219,70 +2378,164 @@ function getPurchaseBills() {
   }
 }
 
+function getPurchaseBillById(id) {
+  getDatabase();
+  return getPurchaseBillByIdInternal(id);
+}
+
 function updatePurchaseBill(id, billData) {
   getDatabase();
 
   try {
-    // Verify bill exists
-    const existingBill = get("SELECT id FROM purchase_bills WHERE id = ?", [
-      id,
-    ]);
-    if (!existingBill) {
-      throw new Error(`Purchase bill ${id} not found`);
+    exec("BEGIN TRANSACTION");
+    const existingBill = get(
+      `SELECT pb.*, w.name AS wholesaler_name, w.contactNumber AS wholesaler_contact
+       FROM purchase_bills pb
+       LEFT JOIN wholesalers w ON pb.wholesaler_id = w.id
+       WHERE pb.id = ?`,
+      [id],
+    );
+    if (!existingBill) throw new Error(`Purchase bill ${id} not found`);
+
+    const totalAmount = billData.total_amount === undefined
+      ? Number(existingBill.total_amount)
+      : Number(billData.total_amount);
+    const amountPaid = billData.amount_paid === undefined
+      ? Number(existingBill.amount_paid)
+      : Number(billData.amount_paid);
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      throw new Error("Total amount must be greater than 0");
+    }
+    if (!Number.isFinite(amountPaid) || amountPaid < 0 || amountPaid > totalAmount) {
+      throw new Error("Amount paid must be between 0 and the total amount");
     }
 
-    // Parse numeric values
-    const amount_paid = parseFloat(billData.amount_paid);
+    let wholesalerId = existingBill.wholesaler_id;
+    if (billData.wholesaler_name !== undefined) {
+      wholesalerId = getOrCreatePurchaseWholesaler(
+        billData.wholesaler_name,
+        billData.wholesaler_contact ?? existingBill.wholesaler_contact,
+      );
+    }
 
-    // Fetch current total_amount to calculate amount_due
-    const current = get(
-      "SELECT total_amount FROM purchase_bills WHERE id = ?",
-      [id],
-    );
-    const total_amount = parseFloat(current.total_amount) || 0;
-    const amount_due = total_amount - amount_paid;
-    const payment_status =
-      amount_paid >= total_amount
-        ? "paid"
-        : amount_paid > 0
-          ? "partial"
-          : "unpaid";
-
-    // Update purchase bill
     run(
-      `UPDATE purchase_bills SET 
-        amount_paid = ?, amount_due = ?, payment_status = ?,
-        notes = ?, updated_at = CURRENT_TIMESTAMP
+      `UPDATE purchase_bills SET
+        bill_number = ?, purchase_date = ?, wholesaler_id = ?, total_amount = ?,
+        amount_paid = ?, amount_due = ?, payment_status = ?, notes = ?,
+        updated_at = CURRENT_TIMESTAMP
       WHERE id = ?`,
-      [amount_paid, amount_due, payment_status, billData.notes || null, id],
+      [
+        billData.bill_number ?? existingBill.bill_number,
+        billData.purchase_date ?? existingBill.purchase_date,
+        wholesalerId,
+        totalAmount,
+        amountPaid,
+        totalAmount - amountPaid,
+        amountPaid >= totalAmount ? "paid" : amountPaid > 0 ? "partial" : "unpaid",
+        billData.notes ?? existingBill.notes,
+        id,
+      ],
     );
 
-    // Fetch and return updated bill with wholesaler info
-    const bill = get(
-      `SELECT 
-        pb.id, pb.bill_number, pb.purchase_date, pb.total_amount, 
-        pb.amount_paid, pb.amount_due, pb.payment_status, pb.notes,
-        w.name as wholesaler_name, w.contactNumber as wholesaler_contact
-      FROM purchase_bills pb
-      LEFT JOIN wholesalers w ON pb.wholesaler_id = w.id
-      WHERE pb.id = ?`,
-      [id],
-    );
+    if (Array.isArray(billData.items)) {
+      const oldItems = all(
+        "SELECT * FROM purchase_bill_items WHERE purchase_bill_id = ?",
+        [id],
+      );
+      const oldItemsById = new Map(oldItems.map((item) => [item.id, item]));
+      const retainedItemIds = new Set();
 
-    // Ensure all numeric fields are properly converted
-    return {
-      id: bill.id,
-      bill_number: bill.bill_number || "",
-      purchase_date: bill.purchase_date || "",
-      wholesaler_name: bill.wholesaler_name || "",
-      wholesaler_contact: bill.wholesaler_contact || "",
-      total_amount: parseFloat(bill.total_amount) || 0,
-      amount_paid: parseFloat(bill.amount_paid) || 0,
-      amount_due: parseFloat(bill.amount_due) || 0,
-      payment_status: bill.payment_status || "unpaid",
-      notes: bill.notes || "",
-    };
+      for (let index = 0; index < billData.items.length; index += 1) {
+        const rawItem = billData.items[index];
+        const item = normalizePurchaseItem(rawItem);
+
+        if (rawItem.id === undefined || rawItem.id === null) {
+          insertPurchaseBillItem(id, item, wholesalerId, index);
+          continue;
+        }
+
+        const oldItem = oldItemsById.get(Number(rawItem.id));
+        if (!oldItem || retainedItemIds.has(oldItem.id)) {
+          throw new Error("Invalid or duplicate purchase item in update");
+        }
+        retainedItemIds.add(oldItem.id);
+
+        const batch = get(
+          "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
+          [oldItem.batch_id, oldItem.product_id],
+        );
+        if (!batch) throw new Error(`Inventory batch for ${item.product_name} was not found`);
+
+        const quantityDifference = item.quantity - Number(oldItem.quantity_received);
+        const updatedQuantity = Number(batch.quantity) + quantityDifference;
+        if (updatedQuantity < 0) {
+          throw new Error(
+            `Cannot reduce ${item.product_name} by ${Math.abs(quantityDifference)} units; current stock is ${batch.quantity}.`,
+          );
+        }
+
+        run(
+          `UPDATE products SET name = ?, hsn = ?, unit = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          [item.product_name, item.hsn_code || null, item.unit, oldItem.product_id],
+        );
+        run(
+          `UPDATE batches SET quantity = ?, mrp = ?, selling_rate = ?, cost_price = ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ? AND product_id = ?`,
+          [
+            updatedQuantity,
+            item.mrp,
+            item.selling_rate,
+            item.cost_price,
+            oldItem.batch_id,
+            oldItem.product_id,
+          ],
+        );
+        run(
+          `UPDATE purchase_bill_items SET product_name = ?, hsn_code = ?, unit = ?,
+           quantity_received = ?, cost_price = ?, selling_rate = ?, mrp = ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          [
+            item.product_name,
+            item.hsn_code || null,
+            item.unit,
+            item.quantity,
+            item.cost_price,
+            item.selling_rate,
+            item.mrp,
+            oldItem.id,
+          ],
+        );
+      }
+
+      for (const oldItem of oldItems) {
+        if (retainedItemIds.has(oldItem.id)) continue;
+        const batch = get(
+          "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
+          [oldItem.batch_id, oldItem.product_id],
+        );
+        if (!batch || Number(batch.quantity) < Number(oldItem.quantity_received)) {
+          throw new Error(
+            `Cannot remove ${oldItem.product_name}; some of its purchased stock has already been used.`,
+          );
+        }
+        run(
+          `UPDATE batches SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND product_id = ?`,
+          [oldItem.quantity_received, oldItem.batch_id, oldItem.product_id],
+        );
+        run("DELETE FROM purchase_bill_items WHERE id = ?", [oldItem.id]);
+      }
+    }
+
+    exec("COMMIT");
+    return getPurchaseBillByIdInternal(id);
   } catch (error) {
+    try {
+      exec("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("[db] updatePurchaseBill rollback error:", rollbackError);
+    }
     console.error("[db] updatePurchaseBill error:", error);
     throw error;
   }
@@ -2292,21 +2545,9 @@ function deletePurchaseBill(id) {
   getDatabase();
 
   try {
-    // Verify bill exists
     const bill = get("SELECT id FROM purchase_bills WHERE id = ?", [id]);
-    if (!bill) {
-      throw new Error(`Purchase bill ${id} not found`);
-    }
-
-    // Delete the purchase bill
+    if (!bill) throw new Error(`Purchase bill ${id} not found`);
     run("DELETE FROM purchase_bills WHERE id = ?", [id]);
-
-    // Verify deletion
-    const deleted = get("SELECT id FROM purchase_bills WHERE id = ?", [id]);
-    if (deleted) {
-      throw new Error(`Failed to delete purchase bill ${id}`);
-    }
-
     return { success: true, id };
   } catch (error) {
     console.error("[db] deletePurchaseBill error:", error);
@@ -2662,6 +2903,7 @@ module.exports = {
   getRecentInvoices,
   createPurchaseBill,
   getPurchaseBills,
+  getPurchaseBillById,
   updatePurchaseBill,
   deletePurchaseBill,
   getAllCustomers,

@@ -34,6 +34,18 @@ export const PurchaseBillsProvider = ({ children }) => {
     }
   }, []);
 
+  const getPurchaseBillById = useCallback(async (billId) => {
+    if (!window?.api?.getPurchaseBillById) {
+      throw new Error('window.api.getPurchaseBillById not available');
+    }
+
+    const response = await window.api.getPurchaseBillById(billId);
+    if (!response || response.success === false || !response.data) {
+      throw new Error(response?.message || 'Failed to fetch purchase bill details');
+    }
+    return response.data;
+  }, []);
+
   // Fetch purchase summary from SQLite via IPC
   const fetchSummary = useCallback(async (period = 'month', date = null) => {
     setLoading(true);
@@ -155,6 +167,7 @@ export const PurchaseBillsProvider = ({ children }) => {
       loading,
       error,
       fetchPurchaseBills,
+      getPurchaseBillById,
       fetchSummary,
       createPurchaseBill,
       updatePurchaseBill,

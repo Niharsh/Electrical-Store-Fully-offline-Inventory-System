@@ -126,6 +126,8 @@ contextBridge.exposeInMainWorld("api", {
   createPurchaseBill: (billData) =>
     ipcRenderer.invoke("create-purchase-bill", billData),
   getPurchaseBills: () => ipcRenderer.invoke("get-purchase-bills"),
+  getPurchaseBillById: (billId) =>
+    ipcRenderer.invoke("get-purchase-bill-by-id", billId),
   updatePurchaseBill: (billId, billData) =>
     ipcRenderer.invoke("update-purchase-bill", billId, billData),
   deletePurchaseBill: (billId) =>

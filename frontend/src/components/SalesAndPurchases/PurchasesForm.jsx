@@ -18,6 +18,7 @@ const PurchasesForm = ({ onSuccess }) => {
   const [validationErrors, setValidationErrors] = useState({});
   const [pdfConfidence, setPdfConfidence] = useState(null);
   const [importedProducts, setImportedProducts] = useState([]);
+  const [pdfReviewed, setPdfReviewed] = useState(false);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -25,6 +26,9 @@ const PurchasesForm = ({ onSuccess }) => {
       ...prev,
       [name]: value
     }));
+    if (pdfConfidence !== null) {
+      setPdfReviewed(false);
+    }
     // Clear validation error for this field when user edits it
     if (validationErrors[name]) {
       setValidationErrors(prev => {
@@ -57,6 +61,24 @@ const PurchasesForm = ({ onSuccess }) => {
       errors.amount_paid = 'Amount paid cannot exceed total amount';
     }
 
+    if (pdfConfidence !== null && !pdfReviewed) {
+      errors.pdf_review = 'Please review the imported invoice details and confirm before continuing';
+    }
+
+    importedProducts.forEach((product, index) => {
+      if (!product.product_name?.trim()) {
+        errors[`product_${index}_product_name`] = 'Product name is required';
+      }
+      if (!Number.isFinite(Number(product.quantity)) || Number(product.quantity) <= 0) {
+        errors[`product_${index}_quantity`] = 'Quantity must be greater than 0';
+      }
+      ['mrp', 'selling_rate', 'cost_price'].forEach((field) => {
+        if (product[field] === '' || !Number.isFinite(Number(product[field])) || Number(product[field]) < 0) {
+          errors[`product_${index}_${field}`] = 'Enter a valid amount';
+        }
+      });
+    });
+
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
       return;
@@ -83,61 +105,24 @@ const PurchasesForm = ({ onSuccess }) => {
         payload.notes = formData.notes.trim();
       }
 
-      await createPurchaseBill(payload);
+      payload.items = importedProducts.map((product) => ({
+        product_name: product.product_name.trim(),
+        hsn_code: product.hsn_code || '',
+        unit: product.unit || 'PCS',
+        quantity: Number(product.quantity),
+        mrp: Number(product.mrp),
+        selling_rate: Number(product.selling_rate),
+        cost_price: Number(product.cost_price),
+      }));
 
-      // Add imported products to inventory
-      if (importedProducts.length > 0) {
-        let added = 0;
-        let failed = 0;
-        for (const product of importedProducts) {
-          try {
-            // Check if product already exists by name
-          const searchResult = await window.api.searchProducts(product.product_name);
-          const existing = searchResult?.data?.results?.find(
-            p => p.name.toLowerCase().trim() === product.product_name.toLowerCase().trim()
-          );
-          
-          if (existing) {
-            // Product exists — add a new batch to it
-            const updatedProduct = {
-              ...existing,
-              batches: [
-                ...(existing.batches || []),
-                {
-                  quantity: product.quantity,
-                  mrp: product.mrp || 0,
-                  selling_rate: product.selling_rate || 0,
-                  cost_price: product.cost_price || 0,
-                }
-              ]
-            };
-            await window.api.updateProduct(existing.id, updatedProduct);
-          } else {
-            // New product — create it
-            await window.api.addProduct({
-              name: product.product_name,
-              hsn_code: product.hsn_code || '',
-              unit: product.unit || 'PCS',
-              batches: [{
-                quantity: product.quantity,
-                mrp: product.mrp || 0,
-                selling_rate: product.selling_rate || 0,
-                cost_price: product.cost_price || 0,
-              }]
-            });
-          }
-            added++;
-          } catch (productErr) {
-            console.error('Failed to add product:', product.product_name, productErr);
-            failed++;
-          }
-        }
-        setMessage(`✅ Purchase bill created. ${added} products added to inventory${failed > 0 ? `, ${failed} failed` : ''}.`);
-      } else {
-        setMessage('✅ Purchase bill created successfully');
-      }
+      await createPurchaseBill(payload);
+      setMessage(importedProducts.length > 0
+        ? `✅ Purchase bill created. ${importedProducts.length} products added to inventory.`
+        : '✅ Purchase bill created successfully');
 
       setImportedProducts([]);
+      setPdfConfidence(null);
+      setPdfReviewed(false);
       setFormData({
         bill_number: '',
         purchase_date: new Date().toISOString().split('T')[0],
@@ -183,19 +168,38 @@ const PurchasesForm = ({ onSuccess }) => {
   };
 
   const handleImportSuccess = (pdfData) => {
-  setPdfConfidence(pdfData.confidence || 0);
-  setImportedProducts(pdfData.products || []);
+    setPdfConfidence(pdfData.confidence || 0);
+    setPdfReviewed(false);
+    setImportedProducts((pdfData.products || []).map((product) => ({
+      ...product,
+      quantity: String(product.quantity ?? ''),
+      mrp: String(product.mrp ?? ''),
+      selling_rate: String(product.selling_rate ?? ''),
+      cost_price: String(product.cost_price ?? ''),
+    })));
 
-  setFormData(prev => ({
-    ...prev,
-    wholesaler_name: pdfData.wholesaler_name || prev.wholesaler_name,
-    bill_number: pdfData.bill_number || prev.bill_number,
-    purchase_date: pdfData.bill_date || prev.purchase_date,
-  }));
+    setFormData(prev => ({
+      ...prev,
+      wholesaler_name: pdfData.wholesaler_name || prev.wholesaler_name,
+      bill_number: pdfData.bill_number || prev.bill_number,
+      purchase_date: pdfData.bill_date || prev.purchase_date,
+    }));
 
-  setMessage(`✅ PDF imported successfully (Confidence: ${pdfData.confidence}%)`);
-  setTimeout(() => setMessage(''), 5000);
-};
+    setMessage(`✅ PDF imported successfully (Confidence: ${pdfData.confidence}%)`);
+    setTimeout(() => setMessage(''), 5000);
+  };
+
+  const updateImportedProduct = (index, field, value) => {
+    setImportedProducts((products) => products.map((product, productIndex) => (
+      productIndex === index ? { ...product, [field]: value } : product
+    )));
+    setValidationErrors((errors) => {
+      const updated = { ...errors };
+      delete updated[`product_${index}_${field}`];
+      return updated;
+    });
+    setPdfReviewed(false);
+  };
 
   const handleImportError = (errorMsg) => {
     setError(`Failed to import PDF: ${errorMsg}`);
@@ -216,13 +220,111 @@ const PurchasesForm = ({ onSuccess }) => {
       {pdfConfidence !== null && (
         <div className={`mb-6 p-3 border rounded-lg ${getConfidenceBadgeColor(pdfConfidence)}`}>
           <p className="text-sm font-medium">{getConfidenceText(pdfConfidence)}</p>
-          <p className="text-xs mt-1">All fields are editable. Please verify extracted data before saving.</p>
+          <p className="text-xs mt-1">Review and correct the invoice details and each product below before saving.</p>
         </div>
       )}
 
       {message && <div className="mb-4 p-3 bg-green-100 text-green-700 rounded border border-green-300">{message}</div>}
       {error && <div className="mb-4 p-3 bg-red-100 text-red-700 rounded border border-red-300">{error}</div>}
       {contextError && <div className="mb-4 p-3 bg-red-100 text-red-700 rounded border border-red-300">{contextError}</div>}
+
+      {pdfConfidence !== null && (
+        <section className="mb-6 rounded-lg border border-blue-200 bg-blue-50 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-semibold text-gray-800">Review imported products</h4>
+              <p className="text-sm text-gray-600">These products will be added to inventory when you create the purchase bill.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setImportedProducts((products) => [...products, {
+                  product_name: '',
+                  hsn_code: '',
+                  quantity: '',
+                  unit: 'PCS',
+                  mrp: '',
+                  selling_rate: '',
+                  cost_price: '',
+                }]);
+                setPdfReviewed(false);
+              }}
+              className="rounded border border-blue-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100"
+            >
+              Add product
+            </button>
+          </div>
+
+          {importedProducts.length === 0 ? (
+            <p className="rounded border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-800">
+              No products were detected. Add invoice products here if they should be added to inventory.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-blue-200 text-gray-600">
+                    <th className="p-2">Product name *</th>
+                    <th className="p-2">HSN</th>
+                    <th className="p-2">Qty *</th>
+                    <th className="p-2">Unit</th>
+                    <th className="p-2">Cost price</th>
+                    <th className="p-2">Selling rate</th>
+                    <th className="p-2">MRP</th>
+                    <th className="p-2"><span className="sr-only">Remove</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {importedProducts.map((product, index) => (
+                    <tr key={index} className="border-b border-blue-100 last:border-0">
+                      {[
+                        ['product_name', 'text', 'Product name'],
+                        ['hsn_code', 'text', 'HSN code'],
+                        ['quantity', 'number', 'Quantity'],
+                        ['unit', 'text', 'Unit'],
+                        ['cost_price', 'number', 'Cost price'],
+                        ['selling_rate', 'number', 'Selling rate'],
+                        ['mrp', 'number', 'MRP'],
+                      ].map(([field, type, label]) => (
+                        <td key={field} className="p-2 align-top">
+                          <input
+                            type={type}
+                            aria-label={`${label}, product ${index + 1}`}
+                            value={product[field] ?? ''}
+                            onChange={(event) => updateImportedProduct(index, field, event.target.value)}
+                            step={type === 'number' ? (field === 'quantity' ? 'any' : '0.01') : undefined}
+                            min={type === 'number' ? '0' : undefined}
+                            className={`w-full rounded border px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                              validationErrors[`product_${index}_${field}`] ? 'border-red-500' : 'border-gray-300'
+                            }`}
+                          />
+                          {validationErrors[`product_${index}_${field}`] && (
+                            <p className="mt-1 text-xs text-red-600">{validationErrors[`product_${index}_${field}`]}</p>
+                          )}
+                        </td>
+                      ))}
+                      <td className="p-2 align-top">
+                        <button
+                          type="button"
+                          aria-label={`Remove product ${index + 1}`}
+                          onClick={() => {
+                            setImportedProducts((products) => products.filter((_, productIndex) => productIndex !== index));
+                            setPdfReviewed(false);
+                          }}
+                          className="rounded px-2 py-1 text-red-600 hover:bg-red-100"
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+        </section>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -330,6 +432,23 @@ const PurchasesForm = ({ onSuccess }) => {
             rows="3"
           />
         </div>
+
+        {pdfConfidence !== null && (
+          <div>
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={pdfReviewed}
+                onChange={(event) => setPdfReviewed(event.target.checked)}
+                className="mt-1"
+              />
+              <span>I have reviewed the invoice and all product rows above. Add these products to inventory when creating this bill.</span>
+            </label>
+            {validationErrors.pdf_review && (
+              <p className="mt-2 text-sm text-red-600">{validationErrors.pdf_review}</p>
+            )}
+          </div>
+        )}
 
         <button 
           type="submit" 

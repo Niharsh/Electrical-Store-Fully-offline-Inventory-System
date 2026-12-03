@@ -237,7 +237,8 @@ Electrical-Store-Fully-offline-Inventory-System/
 │   └── showHardwareId.js                     # Display device hardware ID
 │
 ├── 📂 build/                                 # Build assets
-│   └── icon.png                              # App icon
+│   ├── icon.png                              # App and macOS icon
+│   └── icon.ico                              # Windows app icon
 │
 ├── 📂 dist-electron/                         # Build output (generated)
 │   ├── latest.yml                            # Update metadata
