@@ -107,7 +107,11 @@ jobs:
           TEST_MOUNT=$(mktemp -d)
           if hdiutil attach -readonly -mountpoint "$TEST_MOUNT" "$DMG_FILE"; then
             echo "✓ DMG mount test PASSED"
-            hdiutil detach "$TEST_MOUNT"
+            sleep 1
+            if ! hdiutil detach -force "$TEST_MOUNT"; then
+              echo "⚠ Could not detach DMG normally; retrying with disk eject..."
+              hdiutil eject -force "$TEST_MOUNT" || echo "⚠ DMG cleanup did not complete"
+            fi
             rm -rf "$TEST_MOUNT"
           else
             echo "✗ DMG mount test FAILED"
