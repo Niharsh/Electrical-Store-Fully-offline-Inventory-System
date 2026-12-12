@@ -59,7 +59,7 @@ const ItemsTable = ({ items, startIndex, pageQty, pageSubtotal, isLastPage }) =>
         <th className="ic-hsn">HSN</th>
         <th className="ic-qty">Qty</th>
         <th className="ic-unit">UNIT</th>
-        <th className="ic-mrp">LIST PRICE</th>
+        <th className="ic-mrp">List Price</th>
         <th className="ic-rate">PRICE</th>
         <th className="ic-amt">AMOUNT</th>
       </tr>

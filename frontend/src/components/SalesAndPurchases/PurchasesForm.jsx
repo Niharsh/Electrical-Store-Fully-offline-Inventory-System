@@ -270,7 +270,7 @@ const PurchasesForm = ({ onSuccess }) => {
                     <th className="p-2">Unit</th>
                     <th className="p-2">Cost price</th>
                     <th className="p-2">Selling rate</th>
-                    <th className="p-2">MRP</th>
+                    <th className="p-2">List Price</th>
                     <th className="p-2"><span className="sr-only">Remove</span></th>
                   </tr>
                 </thead>
@@ -284,7 +284,7 @@ const PurchasesForm = ({ onSuccess }) => {
                         ['unit', 'text', 'Unit'],
                         ['cost_price', 'number', 'Cost price'],
                         ['selling_rate', 'number', 'Selling rate'],
-                        ['mrp', 'number', 'MRP'],
+                        ['mrp', 'number', 'List Price'],
                       ].map(([field, type, label]) => (
                         <td key={field} className="p-2 align-top">
                           <input

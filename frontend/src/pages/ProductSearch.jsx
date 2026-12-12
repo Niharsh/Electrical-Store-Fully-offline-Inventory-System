@@ -118,9 +118,9 @@ const ProductSearch = () => {
                   <th className="text-center px-4 py-3 font-semibold text-gray-700">
                     Unit
                   </th>
-                  {/* ✅ MRP (was Selling Price) */}
+                  {/* ✅ List Price (was Selling Price) */}
                   <th className="text-right px-4 py-3 font-semibold text-gray-700">
-                    MRP
+                    List Price
                   </th>
                 </tr>
               </thead>
@@ -154,7 +154,7 @@ const ProductSearch = () => {
                         {product.unit || '—'}
                       </td>
 
-                      {/* ✅ MRP */}
+                      {/* ✅ List Price */}
                       <td className="px-4 py-3 text-right font-semibold text-gray-900">
                         ₹{formatPrice(mrp)}
                       </td>

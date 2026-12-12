@@ -355,7 +355,7 @@ const PurchasesTable = ({ period = 'month' }) => {
                           <th className="p-2">Current stock</th>
                           <th className="p-2">Cost price</th>
                           <th className="p-2">Selling rate</th>
-                          <th className="p-2">MRP</th>
+                          <th className="p-2">List Price</th>
                           {dialogMode === 'edit' && <th className="p-2">Action</th>}
                         </tr>
                       </thead>
@@ -386,7 +386,7 @@ const PurchasesTable = ({ period = 'month' }) => {
                             {[
                               ['cost_price', 'Cost price'],
                               ['selling_rate', 'Selling rate'],
-                              ['mrp', 'MRP'],
+                              ['mrp', 'List Price'],
                             ].map(([field, label]) => (
                               <td key={field} className="p-2">
                                 {dialogMode === 'edit' ? (

@@ -235,7 +235,7 @@ const HSNGSTReport = () => {
         <th style="text-align:right">IGST Amt (₹)</th>
         <th style="text-align:right">Total Tax (₹)</th>
         <th style="text-align:right">Invoice Value (₹)</th>
-        <th style="text-align:right">Listed Price / MRP (₹)</th>
+        <th style="text-align:right">List Price (₹)</th>
       </tr>
     </thead>
     <tbody>
@@ -492,7 +492,7 @@ const HSNGSTReport = () => {
                     <th style={{ ...thStyle, textAlign: 'right' }}>IGST Amt (₹)</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>Total Tax (₹)</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>Invoice Value (₹)</th>
-                    <th style={{ ...thStyle, textAlign: 'right' }}>Listed Price / MRP (₹)</th>
+                    <th style={{ ...thStyle, textAlign: 'right' }}>List Price (₹)</th>
                   </tr>
                 </thead>
 

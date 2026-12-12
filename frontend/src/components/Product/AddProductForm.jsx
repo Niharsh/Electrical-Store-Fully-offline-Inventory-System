@@ -94,7 +94,7 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
 
     const newBatch = {
       mrp: parseFloat(batchForm.mrp),
-      selling_rate: parseFloat(batchForm.mrp), // selling_rate = MRP by default, discount applied at billing
+      selling_rate: parseFloat(batchForm.mrp), // selling_rate = List Price by default, discount applied at billing
       cost_price: 0,
       quantity: parseInt(batchForm.quantity),
       expiry_date: null,
@@ -202,7 +202,7 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="card">
+    <form id="product-details-form" onSubmit={handleSubmit} className="card">
       <h2 className="section-header-lg">
         {editingProduct ? 'Edit Product' : 'Add New Product'}
       </h2>
@@ -344,7 +344,7 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
 
             <div className="form-group">
-              <label className="form-label form-label-required">MRP (₹)</label>
+              <label className="form-label form-label-required">List Price (₹)</label>
               <input
                 type="number"
                 name="mrp"
@@ -417,7 +417,7 @@ const AddProductForm = ({ onProductAdded, editingProduct }) => {
                   </div>
 
                   <div className="text-sm text-gray-600 grid grid-cols-2 md:grid-cols-3 gap-2">
-                    <div><strong>MRP:</strong> ₹{batch.mrp}</div>
+                    <div><strong>List Price:</strong> ₹{batch.mrp}</div>
                     <div><strong>Unit:</strong> {formData.unit}</div>
                   </div>
 

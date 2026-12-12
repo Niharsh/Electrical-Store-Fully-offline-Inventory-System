@@ -17,6 +17,13 @@ const Inventory = () => {
     console.log('📝 Edit product:', product);
     setEditingProduct(product);
     setShowEditModal(true);
+
+    requestAnimationFrame(() => {
+      const productForm = document.getElementById('product-details-form');
+      if (productForm) {
+        productForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
   };
 
   const handleDelete = async (productId) => {

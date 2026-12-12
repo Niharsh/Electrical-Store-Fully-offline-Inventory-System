@@ -38,14 +38,14 @@ const ProductList = ({ onEdit, onDelete }) => {
     return total;
   };
 
-  // Get min MRP from all batches
+  // Get minimum List Price from all batches
   const getMinMRP = (batches) => {
     if (!batches || !Array.isArray(batches)) return null;
     const mrps = batches.map(b => parseFloat(b.mrp)).filter(m => m > 0);
     return mrps.length > 0 ? Math.min(...mrps) : null;
   };
 
-  // Get max MRP from all batches
+  // Get maximum List Price from all batches
   const getMaxMRP = (batches) => {
     if (!batches || !Array.isArray(batches)) return null;
     const mrps = batches.map(b => parseFloat(b.mrp)).filter(m => m > 0);
@@ -89,7 +89,7 @@ const ProductList = ({ onEdit, onDelete }) => {
                 <th className="table-body">Product Name</th>
                 {/* ✅ REMOVED: Type column header */}
                 <th className="table-body text-right">Total Qty</th>
-                <th className="table-body text-center">MRP Range</th>
+                <th className="table-body text-center">List Price Range</th>
                 <th className="table-body text-center">Batches</th>
                 <th className="table-body text-center">Actions</th>
               </tr>
@@ -183,7 +183,7 @@ const ProductList = ({ onEdit, onDelete }) => {
                                 </div>
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm text-gray-600">
                                   <div>
-                                    <span className="font-medium">MRP:</span>{' '}
+                                    <span className="font-medium">List Price:</span>{' '}
                                     ₹{parseFloat(batch.mrp || 0).toFixed(2)}
                                   </div>
                                   <div>

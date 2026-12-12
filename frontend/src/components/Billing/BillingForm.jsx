@@ -402,7 +402,7 @@ const BillingForm = ({ onBillingComplete }) => {
         if (manualDiscountItems.has(index)) return item; // protected
 
         const mrp = parseFloat(item.mrp) || 0;
-        if (!mrp) return { ...item, discount_pct: newGlobal }; // no MRP yet, just store
+        if (!mrp) return { ...item, discount_pct: newGlobal }; // no List Price yet, just store
 
         const newRate = parseFloat((mrp * (1 - newGlobal / 100)).toFixed(2));
         return {
@@ -466,6 +466,19 @@ const BillingForm = ({ onBillingComplete }) => {
   const handleItemChange = (index, field, value) => {
     const updatedItems = [...billItems];
     updatedItems[index][field] = value;
+
+    if (field === 'mrp') {
+      const mrp = parseFloat(value) || 0;
+      const disc = parseFloat(updatedItems[index].discount_pct) || 0;
+      const newRate = parseFloat((mrp * (1 - disc / 100)).toFixed(2));
+      updatedItems[index].mrp = value;
+      updatedItems[index].selling_rate = String(newRate);
+      updatedItems[index].original_selling_rate = String(mrp);
+    }
+
+    if (field === 'selling_rate') {
+      updatedItems[index].selling_rate = value;
+    }
 
     if (field === 'product_id' && value) {
       const selectedProduct = products.find(p => p.id === parseInt(value));
@@ -608,7 +621,7 @@ const BillingForm = ({ onBillingComplete }) => {
           throw new Error(`Item ${i + 1}: Quantity must be greater than 0`);
         }
         if (!item.mrp || parseFloat(item.mrp) <= 0) {
-          throw new Error(`Item ${i + 1}: MRP is missing. Re-select the product.`);
+          throw new Error(`Item ${i + 1}: List Price is missing. Re-select the product.`);
         }
       }
 
@@ -1250,13 +1263,14 @@ const BillingForm = ({ onBillingComplete }) => {
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label text-xs">MRP (₹)</label>
+                    <label className="form-label text-xs">List Price (₹)</label>
                     <input
                       type="number"
                       value={item.mrp || ''}
-                      readOnly
-                      tabIndex={-1}
-                      className="input-field text-sm bg-gray-100 cursor-not-allowed"
+                      onChange={(e) => handleItemChange(index, 'mrp', e.target.value)}
+                      className="input-field text-sm"
+                      min="0"
+                      step="0.01"
                       placeholder="—"
                     />
                   </div>
@@ -1293,9 +1307,10 @@ const BillingForm = ({ onBillingComplete }) => {
                     <input
                       type="number"
                       value={item.selling_rate || ''}
-                      readOnly
-                      tabIndex={-1}
-                      className="input-field text-sm bg-gray-100 cursor-not-allowed"
+                      onChange={(e) => handleItemChange(index, 'selling_rate', e.target.value)}
+                      className="input-field text-sm"
+                      min="0"
+                      step="0.01"
                       placeholder="—"
                     />
                   </div>
@@ -1399,8 +1414,8 @@ const BillingForm = ({ onBillingComplete }) => {
         <strong>How it works:</strong><br />
         ✓ Set a Global Discount % — applies to all new items automatically<br />
         ✓ Override discount per item — that item is protected from global changes<br />
-        ✓ Selling Price = MRP × (1 − Discount%)<br />
-        ✓ MRP and Selling Price are calculated — not entered manually<br />
+        ✓ Selling Price = List Price × (1 − Discount%)<br />
+        ✓ List Price and Selling Price can be edited manually<br />
         ✓ Quantity deducted from selected batch on save
       </div>
 
