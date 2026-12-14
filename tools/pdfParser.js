@@ -7,40 +7,25 @@ const WHOLESALE_DISCOUNT = 0.48; // 48% discount → MRP = price / 0.52
 
 /**
  * Extract wholesaler name from PDF text
- * Looks for the prominent ALL CAPS company name near the top
+ * Looks for the company name in the invoice header, before the bill-to block
  */
 function extractWholesalerName(text) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+  for (const rawLine of lines) {
+    if (/^\s*(?:bill|billed)\s+to\b/i.test(rawLine)) break;
+    const line = rawLine.trim();
 
-    // Skip header lines and known patterns
+    // Skip invoice metadata, addresses, and contact details.
     if (
       !line ||
-      line.includes("GSTIN") ||
-      line.includes("TAX INVOICE") ||
-      line.includes("PAN") ||
-      line.includes("MSME") ||
-      line.includes("Mfrs") ||
-      line.includes("Works") ||
-      line.includes("Head Office") ||
-      line.includes("Mob") ||
-      line.includes("E-mail") ||
-      line.includes("Billed to") ||
-      line.includes("Shipped to") ||
-      line.includes("Invoice No") ||
-      line.includes("Date of")
+      /^(?:GSTIN\b|TAX INVOICE\b|UDYAM\b|PAN\b|MSME\b|Mfrs\b|Works\b|Head Office\b|Godown\b|Mob(?:ile)?\b|E-mail\b|Email\b|Website\b|Invoice No\b|Date of\b)/i.test(line) ||
+      /:/.test(line)
     ) {
       continue;
     }
 
-    // Look for ALL CAPS company name (at least 3 chars, mostly letters)
-    if (
-      line.length > 2 &&
-      /^[A-Z\s\-&]+$/.test(line) &&
-      /[A-Z]{3,}/.test(line)
-    ) {
+    if (/^[A-Za-z][A-Za-z0-9 &.'()-]*$/.test(line) && /[A-Za-z]{3}/.test(line)) {
       return line.trim();
     }
   }
@@ -61,26 +46,60 @@ function extractBillNumber(text) {
 }
 
 /**
- * Extract bill date from PDF text, convert DD-MM-YYYY to YYYY-MM-DD
+ * Extract a labeled invoice date and convert it to YYYY-MM-DD.
  */
 function extractBillDate(text) {
   const dateMatch = text.match(
-    /Date\s+of\s+Invoice\s*:?\s*(\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/i,
+    /(?:Date\s+of\s+Invoice|Invoice\s+Date|Dated|Date)\s*:?\s*(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/. ](\d{2,4})/i,
   );
-  if (dateMatch) {
-    const dateStr = dateMatch[1];
-    const parts = dateStr.split(/[-\/]/);
+  if (!dateMatch) return "";
 
-    if (parts.length === 3) {
-      const day = parts[0].padStart(2, "0");
-      const month = parts[1].padStart(2, "0");
-      const year = parts[2];
+  const day = Number(dateMatch[1]);
+  const monthNames = [
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec",
+  ];
+  const monthPart = dateMatch[2];
+  const month = /^\d+$/.test(monthPart)
+    ? Number(monthPart)
+    : monthNames.findIndex((name) => name === monthPart.slice(0, 3).toLowerCase()) + 1;
+  const yearPart = dateMatch[3];
+  const year = Number(yearPart.length === 2 ? `20${yearPart}` : yearPart);
+  const date = new Date(Date.UTC(year, month - 1, day));
 
-      return `${year}-${month}-${day}`;
-    }
+  if (
+    month < 1 ||
+    month > 12 ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return "";
   }
 
-  return new Date().toISOString().split("T")[0];
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Extract the invoice grand total, not the subtotal or tax-summary total.
+ */
+function extractTotalAmount(text) {
+  const lines = text.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*(?:Grand\s+)?Total\s*:/i.test(lines[i])) continue;
+
+    const amounts = lines[i].match(/[\d,]+\.\d{2}/g);
+    if (amounts && amounts.length > 0) {
+      return Number(amounts[amounts.length - 1].replace(/,/g, ""));
+    }
+
+    const nextLine = lines.slice(i + 1).find((line) => line.trim());
+    const nextLineAmount = nextLine?.match(/^\s*(?:INR\s*)?([\d,]+\.\d{2})\s*$/i);
+    return nextLineAmount ? Number(nextLineAmount[1].replace(/,/g, "")) : null;
+  }
+
+  return null;
 }
 
 /**
@@ -88,15 +107,16 @@ function extractBillDate(text) {
  */
 function findTableStart(lines) {
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].toLowerCase();
-
-    // Look for combined headers
-    if (
-      (line.includes("description") || line.includes("goods")) &&
-      (line.includes("hsn") || line.includes("code")) &&
-      (line.includes("qty") || line.includes("quantity"))
-    ) {
-      return i + 1; // Start from next line
+    let header = "";
+    for (let offset = 0; offset < 15 && i + offset < lines.length; offset++) {
+      header += ` ${lines[i + offset].toLowerCase()}`;
+      if (
+        (header.includes("description") || header.includes("goods")) &&
+        (header.includes("hsn") || header.includes("code")) &&
+        (header.includes("qty") || header.includes("quantity"))
+      ) {
+        return i + 1;
+      }
     }
   }
 
@@ -196,6 +216,52 @@ function parseProductRow(line) {
     mrp: parseFloat((costPrice / (1 - WHOLESALE_DISCOUNT)).toFixed(2)),
   };
 }
+
+/**
+ * Parse rows where PDF text extraction joins the columns together:
+ * description, amount, unit price, list price, unit, quantity, and HSN.
+ */
+function parseCompactProductRow(line) {
+  const rowMatch = line.match(
+    /^\s*\d+\s*(.+?)(BOX|PCS|KGS|KG|NOS|MTR|PKT|SET|ROLL|PAIR|PC)(\d+(?:\.\d+)?)\s*(\d{8})\s*$/i,
+  );
+  if (!rowMatch) return null;
+
+  const prefix = rowMatch[1];
+  const unitRaw = rowMatch[2].toUpperCase();
+  const quantity = Number(rowMatch[3]);
+  const hsnCode = rowMatch[4];
+  const priceMatches = [...prefix.matchAll(/[\d,]+\.\d{2}/g)];
+  const productName = priceMatches.length > 0
+    ? prefix.slice(0, priceMatches[0].index).trim()
+    : "";
+  const priceTokens = priceMatches.map((match) => match[0]);
+  const amount = priceTokens.length > 0
+    ? Number(priceTokens[0].replace(/,/g, ""))
+    : 0;
+  const costPrice = priceTokens.length > 1
+    ? Number(priceTokens[1].replace(/,/g, ""))
+    : 0;
+  const valueTokens = prefix.match(/[\d,]+(?:\.\d{1,2})?/g) || [];
+  const mrp = valueTokens.length > 0
+    ? Number(valueTokens[valueTokens.length - 1].replace(/,/g, ""))
+    : 0;
+
+  if (!productName || quantity <= 0 || amount <= 0 || costPrice <= 0 || mrp <= 0) {
+    return null;
+  }
+
+  return {
+    product_name: productName,
+    hsn_code: hsnCode,
+    quantity,
+    unit: unitRaw === "KGS" ? "KG" : unitRaw,
+    cost_price: costPrice,
+    selling_rate: costPrice,
+    mrp,
+  };
+}
+
 /**
  * Extract all products from PDF text
  */
@@ -212,10 +278,10 @@ function extractProducts(text) {
     if (!line) continue;
     if (isFooterLine(line)) break;
 
-    // Only try lines starting with a serial number
-    if (!/^\d+\./.test(line)) continue;
+    // Product rows may use either "1." or a serial number joined to the code.
+    if (!/^\d+/.test(line)) continue;
 
-    const product = parseProductRow(line);
+    const product = parseProductRow(line) || parseCompactProductRow(line);
     if (product) products.push(product);
   }
 
@@ -252,6 +318,7 @@ function parsePurchaseInvoice(rawText) {
     wholesaler_name: extractWholesalerName(rawText),
     bill_number: extractBillNumber(rawText),
     bill_date: extractBillDate(rawText),
+    total_amount: extractTotalAmount(rawText),
     products: extractProducts(rawText),
   };
 

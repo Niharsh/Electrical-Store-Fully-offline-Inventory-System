@@ -227,20 +227,6 @@ async function initializeDatabase() {
     );
   `);
 
-  // Add product_name column to invoice_items if it doesn't exist
-  try {
-    run("ALTER TABLE invoice_items ADD COLUMN product_name TEXT");
-  } catch (err) {
-    // Column likely already exists, ignore error
-  }
-
-  // Add expiry_date column to invoice_items if it doesn't exist
-  try {
-    run("ALTER TABLE invoice_items ADD COLUMN expiry_date TEXT");
-  } catch (err) {
-    // Column likely already exists, ignore error
-  }
-
   // Add new billing fields to invoices table for electrical shop (CHANGE 2-5)
   try {
     run("ALTER TABLE invoices ADD COLUMN bill_to_gstin VARCHAR(20)");
@@ -455,7 +441,8 @@ async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS invoice_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       invoice_id INTEGER NOT NULL,
-      product_id INTEGER NOT NULL,
+      product_id INTEGER,
+      product_name TEXT,
       batch_number TEXT NOT NULL,
       quantity INTEGER NOT NULL,
       original_selling_rate REAL NOT NULL,
@@ -467,12 +454,95 @@ async function initializeDatabase() {
       is_return INTEGER DEFAULT 0,
       return_reason TEXT,
       subtotal REAL NOT NULL,
+      expiry_date TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (invoice_id) REFERENCES invoices(id),
-      FOREIGN KEY (product_id) REFERENCES products(id)
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
     );
   `);
+
+  // Keep invoice item snapshots when their inventory product is deleted.
+  for (const column of [
+    {
+      name: "product_name",
+      sql: "ALTER TABLE invoice_items ADD COLUMN product_name TEXT",
+    },
+    {
+      name: "expiry_date",
+      sql: "ALTER TABLE invoice_items ADD COLUMN expiry_date TEXT",
+    },
+  ]) {
+    if (
+      !all("PRAGMA table_info(invoice_items)").some(
+        (item) => item.name === column.name,
+      )
+    ) {
+      run(column.sql);
+    }
+  }
+
+  const productIdColumn = all("PRAGMA table_info(invoice_items)").find(
+    (column) => column.name === "product_id",
+  );
+  const productForeignKey = all("PRAGMA foreign_key_list(invoice_items)").find(
+    (foreignKey) => foreignKey.from === "product_id",
+  );
+
+  if (
+    productIdColumn?.notnull ||
+    productForeignKey?.on_delete !== "SET NULL"
+  ) {
+    exec("BEGIN TRANSACTION");
+    try {
+      run(`
+        CREATE TABLE invoice_items_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          invoice_id INTEGER NOT NULL,
+          product_id INTEGER,
+          product_name TEXT,
+          batch_number TEXT NOT NULL,
+          quantity INTEGER NOT NULL,
+          original_selling_rate REAL NOT NULL,
+          selling_rate REAL NOT NULL,
+          mrp REAL,
+          hsn_code TEXT,
+          discount_percent REAL DEFAULT 0,
+          gst_percent REAL DEFAULT 0,
+          is_return INTEGER DEFAULT 0,
+          return_reason TEXT,
+          subtotal REAL NOT NULL,
+          expiry_date TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (invoice_id) REFERENCES invoices(id),
+          FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+        )
+      `);
+      run(`
+        INSERT INTO invoice_items_new (
+          id, invoice_id, product_id, product_name, batch_number, quantity,
+          original_selling_rate, selling_rate, mrp, hsn_code, discount_percent,
+          gst_percent, is_return, return_reason, subtotal, expiry_date,
+          created_at, updated_at
+        )
+        SELECT
+          ii.id, ii.invoice_id, ii.product_id,
+          COALESCE(NULLIF(ii.product_name, ''), p.name),
+          ii.batch_number, ii.quantity, ii.original_selling_rate, ii.selling_rate,
+          ii.mrp, ii.hsn_code, ii.discount_percent, ii.gst_percent, ii.is_return,
+          ii.return_reason, ii.subtotal, ii.expiry_date, ii.created_at, ii.updated_at
+        FROM invoice_items ii
+        LEFT JOIN products p ON p.id = ii.product_id
+      `);
+      run("DROP TABLE invoice_items");
+      run("ALTER TABLE invoice_items_new RENAME TO invoice_items");
+      exec("COMMIT");
+    } catch (err) {
+      exec("ROLLBACK");
+      throw err;
+    }
+  }
 
   run(`
     CREATE TABLE IF NOT EXISTS purchase_bills (
@@ -495,8 +565,8 @@ async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS purchase_bill_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       purchase_bill_id INTEGER NOT NULL,
-      product_id INTEGER NOT NULL,
-      batch_id INTEGER NOT NULL,
+      product_id INTEGER,
+      batch_id INTEGER,
       product_name TEXT NOT NULL,
       hsn_code TEXT,
       unit TEXT,
@@ -507,10 +577,67 @@ async function initializeDatabase() {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (purchase_bill_id) REFERENCES purchase_bills(id) ON DELETE CASCADE,
-      FOREIGN KEY (product_id) REFERENCES products(id),
-      FOREIGN KEY (batch_id) REFERENCES batches(id)
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+      FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE SET NULL
     );
   `);
+
+  const purchaseItemColumns = all("PRAGMA table_info(purchase_bill_items)");
+  const purchaseItemProductForeignKey = all(
+    "PRAGMA foreign_key_list(purchase_bill_items)",
+  ).find((foreignKey) => foreignKey.from === "product_id");
+  const purchaseItemBatchForeignKey = all(
+    "PRAGMA foreign_key_list(purchase_bill_items)",
+  ).find((foreignKey) => foreignKey.from === "batch_id");
+
+  if (
+    purchaseItemColumns.find((column) => column.name === "product_id")?.notnull ||
+    purchaseItemColumns.find((column) => column.name === "batch_id")?.notnull ||
+    purchaseItemProductForeignKey?.on_delete !== "SET NULL" ||
+    purchaseItemBatchForeignKey?.on_delete !== "SET NULL"
+  ) {
+    exec("BEGIN TRANSACTION");
+    try {
+      run(`
+        CREATE TABLE purchase_bill_items_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          purchase_bill_id INTEGER NOT NULL,
+          product_id INTEGER,
+          batch_id INTEGER,
+          product_name TEXT NOT NULL,
+          hsn_code TEXT,
+          unit TEXT,
+          quantity_received REAL NOT NULL,
+          cost_price REAL NOT NULL DEFAULT 0,
+          selling_rate REAL NOT NULL DEFAULT 0,
+          mrp REAL NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (purchase_bill_id) REFERENCES purchase_bills(id) ON DELETE CASCADE,
+          FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+          FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE SET NULL
+        )
+      `);
+      run(`
+        INSERT INTO purchase_bill_items_new (
+          id, purchase_bill_id, product_id, batch_id, product_name, hsn_code,
+          unit, quantity_received, cost_price, selling_rate, mrp,
+          created_at, updated_at
+        )
+        SELECT
+          id, purchase_bill_id, product_id, batch_id, product_name, hsn_code,
+          unit, quantity_received, cost_price, selling_rate, mrp,
+          created_at, updated_at
+        FROM purchase_bill_items
+      `);
+      run("DROP TABLE purchase_bill_items");
+      run("ALTER TABLE purchase_bill_items_new RENAME TO purchase_bill_items");
+      exec("COMMIT");
+    } catch (err) {
+      exec("ROLLBACK");
+      throw err;
+    }
+  }
 
   // Owner account management (single-owner offline app)
   run(`
@@ -770,46 +897,10 @@ async function deleteProduct(id) {
   try {
     exec("BEGIN TRANSACTION");
 
-    // Step 1: Delete invoice_items linked directly to this product
-    try {
-      run("DELETE FROM invoice_items WHERE product_id = ?", [id]);
-    } catch (e) {
-      console.warn(
-        "[db] deleteProduct: invoice_items table missing or no direct product items",
-        e.message,
-      );
-    }
+    // Historical invoice and purchase items are detached by their foreign keys.
+    run("DELETE FROM batches WHERE product_id = ?", [id]);
 
-    // Step 2: Delete invoice_items linked to batch numbers associated with this product
-    try {
-      const batches = all(
-        "SELECT id, batch_number FROM batches WHERE product_id = ?",
-        [id],
-      );
-      for (const batch of batches) {
-        run(
-          "DELETE FROM invoice_items WHERE batch_number = ? AND product_id = ?",
-          [batch.batch_number, id],
-        );
-      }
-    } catch (e) {
-      console.warn(
-        "[db] deleteProduct: failed to delete invoice_items by batch references",
-        e.message,
-      );
-    }
-
-    // Step 3: Delete batches for this product
-    try {
-      run("DELETE FROM batches WHERE product_id = ?", [id]);
-    } catch (e) {
-      console.warn(
-        "[db] deleteProduct: batches table missing or no batches for product",
-        e.message,
-      );
-    }
-
-    // Step 4: Delete product
+    // Delete product
     const result = run("DELETE FROM products WHERE id = ?", [id]);
 
     exec("COMMIT");
@@ -2619,37 +2710,50 @@ function updatePurchaseBill(id, billData) {
         }
         retainedItemIds.add(oldItem.id);
 
-        const batch = get(
-          "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
-          [oldItem.batch_id, oldItem.product_id],
-        );
-        if (!batch) throw new Error(`Inventory batch for ${item.product_name} was not found`);
+        if (oldItem.product_id != null && oldItem.batch_id != null) {
+          const batch = get(
+            "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
+            [oldItem.batch_id, oldItem.product_id],
+          );
+          if (!batch) {
+            throw new Error(
+              `Inventory batch for ${item.product_name} was not found`,
+            );
+          }
 
-        const quantityDifference = item.quantity - Number(oldItem.quantity_received);
-        const updatedQuantity = Number(batch.quantity) + quantityDifference;
-        if (updatedQuantity < 0) {
-          throw new Error(
-            `Cannot reduce ${item.product_name} by ${Math.abs(quantityDifference)} units; current stock is ${batch.quantity}.`,
+          const quantityDifference =
+            item.quantity - Number(oldItem.quantity_received);
+          const updatedQuantity = Number(batch.quantity) + quantityDifference;
+          if (updatedQuantity < 0) {
+            throw new Error(
+              `Cannot reduce ${item.product_name} by ${Math.abs(quantityDifference)} units; current stock is ${batch.quantity}.`,
+            );
+          }
+
+          run(
+            `UPDATE products SET name = ?, hsn = ?, unit = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            [
+              item.product_name,
+              item.hsn_code || null,
+              item.unit,
+              oldItem.product_id,
+            ],
+          );
+          run(
+            `UPDATE batches SET quantity = ?, mrp = ?, selling_rate = ?, cost_price = ?,
+             updated_at = CURRENT_TIMESTAMP WHERE id = ? AND product_id = ?`,
+            [
+              updatedQuantity,
+              item.mrp,
+              item.selling_rate,
+              item.cost_price,
+              oldItem.batch_id,
+              oldItem.product_id,
+            ],
           );
         }
 
-        run(
-          `UPDATE products SET name = ?, hsn = ?, unit = ?, updated_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-          [item.product_name, item.hsn_code || null, item.unit, oldItem.product_id],
-        );
-        run(
-          `UPDATE batches SET quantity = ?, mrp = ?, selling_rate = ?, cost_price = ?,
-           updated_at = CURRENT_TIMESTAMP WHERE id = ? AND product_id = ?`,
-          [
-            updatedQuantity,
-            item.mrp,
-            item.selling_rate,
-            item.cost_price,
-            oldItem.batch_id,
-            oldItem.product_id,
-          ],
-        );
         run(
           `UPDATE purchase_bill_items SET product_name = ?, hsn_code = ?, unit = ?,
            quantity_received = ?, cost_price = ?, selling_rate = ?, mrp = ?,
@@ -2669,20 +2773,25 @@ function updatePurchaseBill(id, billData) {
 
       for (const oldItem of oldItems) {
         if (retainedItemIds.has(oldItem.id)) continue;
-        const batch = get(
-          "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
-          [oldItem.batch_id, oldItem.product_id],
-        );
-        if (!batch || Number(batch.quantity) < Number(oldItem.quantity_received)) {
-          throw new Error(
-            `Cannot remove ${oldItem.product_name}; some of its purchased stock has already been used.`,
+        if (oldItem.product_id != null && oldItem.batch_id != null) {
+          const batch = get(
+            "SELECT quantity FROM batches WHERE id = ? AND product_id = ?",
+            [oldItem.batch_id, oldItem.product_id],
+          );
+          if (
+            !batch ||
+            Number(batch.quantity) < Number(oldItem.quantity_received)
+          ) {
+            throw new Error(
+              `Cannot remove ${oldItem.product_name}; some of its purchased stock has already been used.`,
+            );
+          }
+          run(
+            `UPDATE batches SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND product_id = ?`,
+            [oldItem.quantity_received, oldItem.batch_id, oldItem.product_id],
           );
         }
-        run(
-          `UPDATE batches SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
-           WHERE id = ? AND product_id = ?`,
-          [oldItem.quantity_received, oldItem.batch_id, oldItem.product_id],
-        );
         run("DELETE FROM purchase_bill_items WHERE id = ?", [oldItem.id]);
       }
     }

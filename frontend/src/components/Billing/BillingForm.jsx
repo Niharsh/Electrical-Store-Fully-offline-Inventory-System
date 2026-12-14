@@ -278,6 +278,7 @@ const BillingForm = ({ onBillingComplete }) => {
         // ── Pre-fill items ──
         const mappedItems = (inv.items || []).map(item => ({
           product_id:            item.product_id    ? String(item.product_id) : '',
+          deleted_product_name:  !item.product_id ? item.product_name || '' : '',
           batch_number:          item.batch_number  || '',
           quantity:              item.quantity      != null ? String(item.quantity) : '',
           original_selling_rate: item.original_selling_rate != null
@@ -295,6 +296,7 @@ const BillingForm = ({ onBillingComplete }) => {
         }));
 
         setBillItems(mappedItems);
+        setManualDiscountItems(new Set(mappedItems.map((_, i) => i)));
         console.log('✅ BillingForm EDIT: pre-filled', mappedItems.length, 'items');
 
         // Pre-fill additional discount
@@ -312,9 +314,6 @@ const BillingForm = ({ onBillingComplete }) => {
       } finally {
         setEditLoading(false);
       }
-      setManualDiscountItems(
-        new Set(mappedItems.map((_, i) => i))
-      );
     };
 
     loadInvoice();
@@ -1220,7 +1219,11 @@ const BillingForm = ({ onBillingComplete }) => {
                       onChange={(e) => handleItemChange(index, 'product_id', e.target.value)}
                       className="input-field text-sm"
                     >
-                      <option value="">Select product</option>
+                      <option value="">
+                        {item.deleted_product_name
+                          ? `${item.deleted_product_name} (deleted from inventory)`
+                          : 'Select product'}
+                      </option>
                       {products.map(p => (
                         <option key={p.id} value={p.id}>{p.name}</option>
                       ))}

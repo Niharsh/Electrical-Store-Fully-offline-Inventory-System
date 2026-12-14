@@ -183,6 +183,9 @@ const PurchasesForm = ({ onSuccess }) => {
       wholesaler_name: pdfData.wholesaler_name || prev.wholesaler_name,
       bill_number: pdfData.bill_number || prev.bill_number,
       purchase_date: pdfData.bill_date || prev.purchase_date,
+      total_amount: pdfData.total_amount != null
+        ? String(pdfData.total_amount)
+        : prev.total_amount,
     }));
 
     setMessage(`✅ PDF imported successfully (Confidence: ${pdfData.confidence}%)`);

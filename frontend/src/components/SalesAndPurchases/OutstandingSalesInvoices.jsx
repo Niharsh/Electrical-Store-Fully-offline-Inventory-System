@@ -11,7 +11,7 @@ const OutstandingSalesInvoices = ({ onPaymentUpdated }) => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [unpaidOpen, setUnpaidOpen] = useState(true);
+  const [unpaidOpen, setUnpaidOpen] = useState(false);
   const [paidOpen, setPaidOpen] = useState(false);
 
   const outstandingInvoices = invoices.filter((invoice) => Number(invoice.amount_due) > 0);
